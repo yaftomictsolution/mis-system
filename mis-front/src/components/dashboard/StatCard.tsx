@@ -5,6 +5,8 @@ import { motion } from 'framer-motion'
 import Link from 'next/link'
 import { ArrowRight } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
+import { useLanguage } from '../../../app/context/LanguageContext'
+import { translateUiText } from '@/lib/uiTranslations'
 
 interface StatCardProps {
   title: string
@@ -75,6 +77,7 @@ export function StatCard({
   delay = 0,
   to = '#',
 }: StatCardProps) {
+  const { isDari } = useLanguage()
   const className = `block bg-white dark:bg-[#12121a] rounded-xl shadow-sm dark:shadow-lg border border-slate-200 dark:border-[#2a2a3e] p-5 sm:p-6 h-full relative overflow-hidden group ${to !== '#' ? 'cursor-pointer' : ''}`
 
   const inner = (
@@ -82,18 +85,18 @@ export function StatCard({
       <div className={`absolute top-0 left-0 right-0 h-1 ${accentBar[color]}`} />
       <div className="flex items-start justify-between relative z-10">
         <div className="flex-1 min-w-0">
-          <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">{title}</p>
+          <p className="text-[11px] font-bold text-slate-500 uppercase tracking-wider mb-1.5">{translateUiText(title, isDari)}</p>
           <h3 className="text-2xl font-bold text-slate-900 dark:text-white font-mono tracking-tight">
             <AnimatedValue value={value} />
           </h3>
-          {subtitle && <p className="text-xs text-slate-500 mt-1.5">{subtitle}</p>}
+          {subtitle && <p className="text-xs text-slate-500 mt-1.5">{translateUiText(subtitle, isDari)}</p>}
           {trend && (
             <div className={`flex items-center mt-3 text-xs font-semibold ${trend.isPositive ? 'text-emerald-600 dark:text-emerald-400' : 'text-red-600 dark:text-red-400'}`}>
               <span className={`inline-flex items-center justify-center w-5 h-5 rounded-full mr-1.5 ${trend.isPositive ? 'bg-emerald-100 dark:bg-emerald-500/15' : 'bg-red-100 dark:bg-red-500/15'}`}>
                 {trend.isPositive ? '↑' : '↓'}
               </span>
               {trend.value}
-              <span className="text-slate-400 font-normal ml-1.5">vs last month</span>
+              <span className="text-slate-400 font-normal ml-1.5">{translateUiText('vs last month', isDari)}</span>
             </div>
           )}
         </div>

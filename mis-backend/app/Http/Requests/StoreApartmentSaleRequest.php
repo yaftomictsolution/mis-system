@@ -2,6 +2,9 @@
 
 namespace App\Http\Requests;
 
+use App\Models\Apartment;
+use App\Models\ApartmentSale;
+use App\Models\Customer;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Validation\Rule;
 
@@ -12,13 +15,59 @@ class StoreApartmentSaleRequest extends FormRequest
         return true;
     }
 
+    protected function prepareForValidation(): void
+    {
+        $customerUuid = trim((string) $this->input('customer_uuid', ''));
+        $customerId = (int) $this->input('customer_id', 0);
+        if ($customerUuid !== '' && ($customerId <= 0 || !Customer::withTrashed()->where('id', $customerId)->exists())) {
+            $resolvedCustomerId = Customer::withTrashed()->where('uuid', $customerUuid)->value('id');
+            if ($resolvedCustomerId) {
+                $this->merge(['customer_id' => (int) $resolvedCustomerId]);
+            }
+        }
+
+        $apartmentUuid = trim((string) $this->input('apartment_uuid', ''));
+        $apartmentId = (int) $this->input('apartment_id', 0);
+        if ($apartmentUuid !== '' && ($apartmentId <= 0 || !Apartment::withTrashed()->where('id', $apartmentId)->exists())) {
+            $resolvedApartmentId = Apartment::withTrashed()->where('uuid', $apartmentUuid)->value('id');
+            if ($resolvedApartmentId) {
+                $this->merge(['apartment_id' => (int) $resolvedApartmentId]);
+            }
+        }
+
+        $previousSaleUuid = trim((string) $this->input('previous_sale_uuid', ''));
+        $previousSaleId = (int) $this->input('previous_sale_id', 0);
+        if ($previousSaleUuid !== '' && ($previousSaleId <= 0 || !ApartmentSale::withTrashed()->where('id', $previousSaleId)->exists())) {
+            $resolvedPreviousSaleId = ApartmentSale::withTrashed()->where('uuid', $previousSaleUuid)->value('id');
+            if ($resolvedPreviousSaleId) {
+                $this->merge(['previous_sale_id' => (int) $resolvedPreviousSaleId]);
+            }
+        }
+
+        $sellerCustomerUuid = trim((string) $this->input('seller_customer_uuid', ''));
+        $sellerCustomerId = (int) $this->input('seller_customer_id', 0);
+        if ($sellerCustomerUuid !== '' && ($sellerCustomerId <= 0 || !Customer::withTrashed()->where('id', $sellerCustomerId)->exists())) {
+            $resolvedSellerCustomerId = Customer::withTrashed()->where('uuid', $sellerCustomerUuid)->value('id');
+            if ($resolvedSellerCustomerId) {
+                $this->merge(['seller_customer_id' => (int) $resolvedSellerCustomerId]);
+            }
+        }
+    }
+
     public function rules(): array
     {
         return [
             'uuid' => ['nullable', 'uuid'],
             'sale_id' => ['nullable', 'string', 'max:30'],
             'apartment_id' => ['required', 'integer', 'min:1', Rule::exists('apartments', 'id')],
+            'apartment_uuid' => ['nullable', 'uuid'],
             'customer_id' => ['required', 'integer', 'min:1', Rule::exists('customers', 'id')],
+            'customer_uuid' => ['nullable', 'uuid'],
+            'sale_kind' => ['nullable', Rule::in(['primary', 'resale'])],
+            'previous_sale_id' => ['nullable', 'integer', 'min:1', Rule::exists('apartment_sales', 'id')],
+            'previous_sale_uuid' => ['nullable', 'uuid'],
+            'seller_customer_id' => ['nullable', 'integer', 'min:1', Rule::exists('customers', 'id')],
+            'seller_customer_uuid' => ['nullable', 'uuid'],
             'sale_date' => ['required', 'date'],
             'total_price' => ['required', 'numeric', 'min:0.01'],
             'discount' => ['nullable', 'numeric', 'min:0'],

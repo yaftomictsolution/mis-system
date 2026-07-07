@@ -10,6 +10,7 @@ use Illuminate\Database\Eloquent\SoftDeletes;
 use App\Models\Customer;
 use App\Models\Apartment;
 use App\Models\User;
+
 class ApartmentSale extends Model
 {
     use SoftDeletes;
@@ -21,6 +22,12 @@ class ApartmentSale extends Model
         'sale_id',
         'apartment_id',
         'customer_id',
+        'sale_kind',
+        'previous_sale_id',
+        'seller_customer_id',
+        'ownership_sequence',
+        'ownership_started_at',
+        'ownership_ended_at',
         'user_id',
         'sale_date',
         'total_price',
@@ -68,6 +75,11 @@ class ApartmentSale extends Model
         'key_returned_at' => 'datetime',
         'key_returned_by' => 'integer',
         'user_id' => 'integer',
+        'previous_sale_id' => 'integer',
+        'seller_customer_id' => 'integer',
+        'ownership_sequence' => 'integer',
+        'ownership_started_at' => 'datetime',
+        'ownership_ended_at' => 'datetime',
         'updated_at' => 'datetime',
         'deleted_at' => 'datetime',
     ];
@@ -82,9 +94,24 @@ class ApartmentSale extends Model
         return $this->belongsTo(Customer::class, 'customer_id');
     }
 
+    public function sellerCustomer(): BelongsTo
+    {
+        return $this->belongsTo(Customer::class, 'seller_customer_id');
+    }
+
     public function apartment(): BelongsTo
     {
         return $this->belongsTo(Apartment::class, 'apartment_id');
+    }
+
+    public function previousSale(): BelongsTo
+    {
+        return $this->belongsTo(self::class, 'previous_sale_id');
+    }
+
+    public function nextResales(): HasMany
+    {
+        return $this->hasMany(self::class, 'previous_sale_id');
     }
 
     public function user(): BelongsTo

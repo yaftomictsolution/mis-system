@@ -17,6 +17,7 @@ import { Badge } from "@/components/ui/Badge";
 import { FormField } from "@/components/ui/FormField";
 import { hasAnyRole } from "@/lib/permissions";
 import { notifyError, notifySuccess } from "@/lib/notify";
+import { useLanguage } from "../../context/LanguageContext";
 import type { RootState } from "@/store/store";
 import {
   attendanceDashboardGet,
@@ -120,6 +121,7 @@ export default function AttendancePage() {
   const roles = useSelector((state: RootState) => state.auth.user?.roles ?? []);
   const isAdmin = hasAnyRole(roles, "Admin");
   const browserOnline = typeof navigator === "undefined" ? true : navigator.onLine;
+  const { tr } = useLanguage();
 
   const [attendanceDate, setAttendanceDate] = useState(todayDateInput());
   const [dashboard, setDashboard] = useState<AttendanceDashboard | null>(null);
@@ -156,52 +158,52 @@ export default function AttendancePage() {
     () => [
       {
         key: "employee_name",
-        label: "Employee",
+        label: tr("Employee"),
         render: (item) => (
           <div className="space-y-1">
             <div className="font-semibold text-slate-900 dark:text-white">{item.employee_name}</div>
             <div className="text-xs text-slate-500 dark:text-slate-400">
-              {item.employee_job_title || "No job title"}
+              {item.employee_job_title || tr("No job title")}
             </div>
           </div>
         ),
       },
       {
         key: "biometric_user_id",
-        label: "Biometric ID",
+        label: tr("Biometric ID"),
         render: (item) => <span>{item.biometric_user_id || "-"}</span>,
       },
       {
         key: "first_check_in",
-        label: "First Check-In",
+        label: tr("First Check-In"),
         render: (item) => <span>{formatAttendanceTime(item.first_check_in)}</span>,
       },
       {
         key: "last_check_out",
-        label: "Last Check-Out",
+        label: tr("Last Check-Out"),
         render: (item) => <span>{formatAttendanceTime(item.last_check_out)}</span>,
       },
       {
         key: "total_events",
-        label: "Events",
+        label: tr("Events"),
         render: (item) => <span>{item.total_events}</span>,
       },
       {
         key: "status",
-        label: "Status",
+        label: tr("Status"),
         render: (item) => {
-          if (item.status === "present") return <StatusPill label="Present" color="emerald" />;
-          if (item.status === "incomplete") return <StatusPill label="Incomplete" color="amber" />;
-          return <StatusPill label="Absent" color="red" />;
+          if (item.status === "present") return <StatusPill label={tr("Present")} color="emerald" />;
+          if (item.status === "incomplete") return <StatusPill label={tr("Incomplete")} color="amber" />;
+          return <StatusPill label={tr("Absent")} color="red" />;
         },
       },
       {
         key: "source_label",
-        label: "Source",
+        label: tr("Source"),
         render: (item) => <span>{item.source_label}</span>,
       },
     ],
-    [],
+    [tr],
   );
 
   const loadDashboard = useCallback(async () => {
@@ -212,11 +214,11 @@ export default function AttendancePage() {
       setDashboard(result.data);
       setDashboardFromCache(result.fromCache);
     } catch (error: unknown) {
-      setDashboardError(error instanceof Error ? error.message : "Failed to load attendance dashboard.");
+      setDashboardError(error instanceof Error ? error.message : tr("Failed to load attendance dashboard."));
     } finally {
       setLoadingDashboard(false);
     }
-  }, [attendanceDate]);
+  }, [attendanceDate, tr]);
 
   const loadConfig = useCallback(async () => {
     if (!isAdmin) {
@@ -232,11 +234,11 @@ export default function AttendancePage() {
       setDraftConfig(result.data);
       setConfigFromCache(result.fromCache);
     } catch (error: unknown) {
-      setConfigError(error instanceof Error ? error.message : "Failed to load biometric settings.");
+      setConfigError(error instanceof Error ? error.message : tr("Failed to load biometric settings."));
     } finally {
       setLoadingConfig(false);
     }
-  }, [isAdmin]);
+  }, [isAdmin, tr]);
 
   useEffect(() => {
     void loadDashboard();
@@ -276,13 +278,13 @@ export default function AttendancePage() {
       setConfig(saved);
       setDraftConfig(saved);
       setConfigFromCache(false);
-      notifySuccess("Biometric attendance settings saved.");
+      notifySuccess(tr("Biometric attendance settings saved."));
     } catch (error: unknown) {
-      notifyError(error instanceof Error ? error.message : "Failed to save biometric settings.");
+      notifyError(error instanceof Error ? error.message : tr("Failed to save biometric settings."));
     } finally {
       setSaving(false);
     }
-  }, [draftConfig]);
+  }, [draftConfig, tr]);
 
   const handleValidateConfig = useCallback(async () => {
     setValidating(true);
@@ -293,11 +295,11 @@ export default function AttendancePage() {
       setConfigFromCache(false);
       notifySuccess(result.message);
     } catch (error: unknown) {
-      notifyError(error instanceof Error ? error.message : "Validation failed.");
+      notifyError(error instanceof Error ? error.message : tr("Validation failed."));
     } finally {
       setValidating(false);
     }
-  }, [draftConfig]);
+  }, [draftConfig, tr]);
 
   const handleSyncNow = useCallback(async () => {
     setSyncing(true);
@@ -312,11 +314,11 @@ export default function AttendancePage() {
       notifySuccess(result.message);
       await loadDashboard();
     } catch (error: unknown) {
-      notifyError(error instanceof Error ? error.message : "Manual sync failed.");
+      notifyError(error instanceof Error ? error.message : tr("Manual sync failed."));
     } finally {
       setSyncing(false);
     }
-  }, [attendanceDate, draftConfig, loadDashboard]);
+  }, [attendanceDate, draftConfig, loadDashboard, tr]);
 
   const handleClearDemoPunches = useCallback(async () => {
     setClearingDemo(true);
@@ -325,32 +327,32 @@ export default function AttendancePage() {
       notifySuccess(message);
       await loadDashboard();
     } catch (error: unknown) {
-      notifyError(error instanceof Error ? error.message : "Failed to clear demo punches.");
+      notifyError(error instanceof Error ? error.message : tr("Failed to clear demo punches."));
     } finally {
       setClearingDemo(false);
     }
-  }, [attendanceDate, loadDashboard]);
+  }, [attendanceDate, loadDashboard, tr]);
 
   const matchFieldOptions = useMemo(() => {
     const base = [
-      { value: "employee_uuid", label: "Employee UUID" },
-      { value: "email", label: "Employee Email" },
-      { value: "phone", label: "Employee Phone" },
+      { value: "employee_uuid", label: tr("Employee UUID") },
+      { value: "email", label: tr("Employee Email") },
+      { value: "phone", label: tr("Employee Phone") },
     ];
 
     if (draftConfig.supports_biometric_user_id) {
-      base.unshift({ value: "biometric_user_id", label: "Employee Biometric ID" });
+      base.unshift({ value: "biometric_user_id", label: tr("Employee Biometric ID") });
     }
 
     return base;
-  }, [draftConfig.supports_biometric_user_id]);
+  }, [draftConfig.supports_biometric_user_id, tr]);
 
   return (
     <RequirePermission permission="employees.view">
       <div className="mx-auto max-w-[1600px] p-4 sm:p-6 lg:p-8">
         <PageHeader
-          title="Attendance"
-          subtitle="Monitor attendance online, keep cached visibility offline, and let admin control the biometric integration."
+          title={tr("Attendance")}
+          subtitle={tr("Monitor attendance online, keep cached visibility offline, and let admin control the biometric integration.")}
         >
           <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row">
             <button
@@ -363,7 +365,7 @@ export default function AttendancePage() {
               }}
               className="inline-flex w-full items-center justify-center gap-2 rounded-lg bg-slate-100 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-200 dark:bg-[#1a1a2e] dark:text-slate-300 dark:hover:bg-[#2a2a3e] sm:w-auto"
             >
-              <RefreshCw size={16} /> Refresh
+              <RefreshCw size={16} /> {tr("Refresh")}
             </button>
           </div>
         </PageHeader>
@@ -372,12 +374,12 @@ export default function AttendancePage() {
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
             <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
               <div>
-                <div className="text-sm font-medium text-slate-500 dark:text-slate-400">Attendance Date</div>
+                <div className="text-sm font-medium text-slate-500 dark:text-slate-400">{tr("Attendance Date")}</div>
                 <div className="mt-1 text-lg font-semibold text-slate-900 dark:text-white">{attendanceDate}</div>
               </div>
               <div className="w-full sm:w-56">
                 <FormField
-                  label="Filter Date"
+                  label={tr("Filter Date")}
                   type="date"
                   value={attendanceDate}
                   onChange={(value) => setAttendanceDate(String(value))}
@@ -395,9 +397,9 @@ export default function AttendancePage() {
               )}
               <div>
                 <div className="font-semibold text-slate-900 dark:text-white">
-                  {dashboardFromCache || configFromCache || !browserOnline ? "Offline / Cached View" : "Live View"}
+                  {dashboardFromCache || configFromCache || !browserOnline ? tr("Offline / Cached View") : tr("Live View")}
                 </div>
-                <div className="mt-1 text-sm text-slate-500 dark:text-slate-400">{ATTENDANCE_TTL_HINT}</div>
+                <div className="mt-1 text-sm text-slate-500 dark:text-slate-400">{tr(ATTENDANCE_TTL_HINT)}</div>
               </div>
             </div>
           </div>
@@ -417,27 +419,27 @@ export default function AttendancePage() {
 
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           <SummaryCard
-            title="Present"
+            title={tr("Present")}
             value={dashboard?.presentCount ?? 0}
-            helper="Employees with complete check-in and check-out."
+            helper={tr("Employees with complete check-in and check-out.")}
             color="emerald"
           />
           <SummaryCard
-            title="Absent"
+            title={tr("Absent")}
             value={dashboard?.absentCount ?? 0}
-            helper="Employees with no attendance events for the selected date."
+            helper={tr("Employees with no attendance events for the selected date.")}
             color="red"
           />
           <SummaryCard
-            title="Incomplete"
+            title={tr("Incomplete")}
             value={dashboard?.incompleteCount ?? 0}
-            helper="Employees missing either check-in or check-out."
+            helper={tr("Employees missing either check-in or check-out.")}
             color="amber"
           />
           <SummaryCard
-            title="Unmatched"
+            title={tr("Unmatched")}
             value={dashboard?.unmatchedCount ?? 0}
-            helper="Punches received but not matched to any employee."
+            helper={tr("Punches received but not matched to any employee.")}
             color="purple"
           />
         </div>
@@ -446,13 +448,13 @@ export default function AttendancePage() {
           <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
             <div className="mb-4 flex items-start justify-between gap-4">
               <div>
-                <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Daily Attendance</h2>
+                <h2 className="text-lg font-semibold text-slate-900 dark:text-white">{tr("Daily Attendance")}</h2>
                 <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                  Review employee status, biometric IDs, and recorded punch times.
+                  {tr("Review employee status, biometric IDs, and recorded punch times.")}
                 </p>
               </div>
               <StatusPill
-                label={loadingDashboard ? "Loading..." : `${dashboard?.totalEmployees ?? 0} employees`}
+                label={loadingDashboard ? tr("Loading...") : `${dashboard?.totalEmployees ?? 0} ${tr("employees")}`}
                 color="blue"
               />
             </div>
@@ -479,36 +481,36 @@ export default function AttendancePage() {
               <div className="mb-4 flex items-center gap-3">
                 <Database className="h-5 w-5 text-blue-600 dark:text-blue-400" />
                 <div>
-                  <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Bridge Status</h2>
+                  <h2 className="text-lg font-semibold text-slate-900 dark:text-white">{tr("Bridge Status")}</h2>
                   <p className="text-sm text-slate-500 dark:text-slate-400">
-                    The dashboard is online, while the local bridge keeps punch delivery resilient.
+                    {tr("The dashboard is online, while the local bridge keeps punch delivery resilient.")}
                   </p>
                 </div>
               </div>
               <div className="space-y-4 text-sm text-slate-600 dark:text-slate-300">
                 <div className="flex items-center justify-between gap-4">
-                  <span>Provider</span>
-                  <span className="font-medium">{effectiveConfig.provider || "not-configured"}</span>
+                  <span>{tr("Provider")}</span>
+                  <span className="font-medium">{tr(effectiveConfig.provider || "not-configured")}</span>
                 </div>
                 <div className="flex items-center justify-between gap-4">
-                  <span>Status</span>
-                  <StatusPill label={bridgeStatus.label} color={bridgeStatus.color} />
+                  <span>{tr("Status")}</span>
+                  <StatusPill label={tr(bridgeStatus.label)} color={bridgeStatus.color} />
                 </div>
                 <div className="flex items-center justify-between gap-4">
-                  <span>Last Validation</span>
+                  <span>{tr("Last Validation")}</span>
                   <span className="text-right">{formatAttendanceDateTime(effectiveConfig.last_validated_at)}</span>
                 </div>
                 <div className="flex items-center justify-between gap-4">
-                  <span>Last Sync / Ingest</span>
+                  <span>{tr("Last Sync / Ingest")}</span>
                   <span className="text-right">{formatAttendanceDateTime(effectiveConfig.last_sync_at)}</span>
                 </div>
                 <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 dark:border-[#2a2a3e] dark:bg-[#0a0a0f]">
-                  <div className="font-medium text-slate-900 dark:text-white">Recommended workflow</div>
+                  <div className="font-medium text-slate-900 dark:text-white">{tr("Recommended workflow")}</div>
                   <ol className="mt-2 list-decimal space-y-1 pl-4">
-                    <li>Admin configures the biometric provider and bridge key here.</li>
-                    <li>The local bridge on the office network reads device punches.</li>
-                    <li>If internet drops, the bridge queues punches locally and sends them later.</li>
-                    <li>This page continues to show cached attendance data while offline.</li>
+                    <li>{tr("Admin configures the biometric provider and bridge key here.")}</li>
+                    <li>{tr("The local bridge on the office network reads device punches.")}</li>
+                    <li>{tr("If internet drops, the bridge queues punches locally and sends them later.")}</li>
+                    <li>{tr("This page continues to show cached attendance data while offline.")}</li>
                   </ol>
                 </div>
               </div>
@@ -519,44 +521,44 @@ export default function AttendancePage() {
                 <div className="mb-4 flex items-center gap-3">
                   <Shield className="h-5 w-5 text-blue-600 dark:text-blue-400" />
                   <div>
-                    <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Biometric Settings</h2>
+                    <h2 className="text-lg font-semibold text-slate-900 dark:text-white">{tr("Biometric Settings")}</h2>
                     <p className="text-sm text-slate-500 dark:text-slate-400">
-                      Only admin can change device connectivity and bridge configuration.
+                      {tr("Only admin can change device connectivity and bridge configuration.")}
                     </p>
                   </div>
                 </div>
 
                 {loadingConfig ? (
-                  <div className="text-sm text-slate-500 dark:text-slate-400">Loading biometric settings...</div>
+                  <div className="text-sm text-slate-500 dark:text-slate-400">{tr("Loading biometric settings...")}</div>
                 ) : (
                   <div className="space-y-4">
                     <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                       <FormField
-                        label="Provider"
+                        label={tr("Provider")}
                         type="select"
                         value={draftConfig.provider}
                         onChange={(value) =>
                           setDraftConfig((prev) => ({ ...prev, provider: String(value) as BiometricAttendanceConfig["provider"] }))
                         }
                         options={[
-                          { value: "not-configured", label: "Not Configured" },
-                          { value: "bridge-api", label: "Bridge API" },
-                          { value: "zkteco-pull", label: "ZKTeco Pull" },
-                          { value: "csv-import", label: "CSV Import" },
-                          { value: "demo", label: "Demo" },
+                          { value: "not-configured", label: tr("Not Configured") },
+                          { value: "bridge-api", label: tr("Bridge API") },
+                          { value: "zkteco-pull", label: tr("ZKTeco Pull") },
+                          { value: "csv-import", label: tr("CSV Import") },
+                          { value: "demo", label: tr("Demo") },
                         ]}
                       />
                       <FormField
-                        label="Device Label"
+                        label={tr("Device Label")}
                         value={draftConfig.device_label}
                         onChange={(value) => setDraftConfig((prev) => ({ ...prev, device_label: String(value) }))}
-                        placeholder="Head office biometric bridge"
+                        placeholder={tr("Head office biometric bridge")}
                       />
 
                       {draftConfig.provider === "bridge-api" ? (
                         <>
                           <FormField
-                            label="Bridge API Base URL"
+                            label={tr("Bridge API Base URL")}
                             value={draftConfig.api_base_url ?? ""}
                             onChange={(value) =>
                               setDraftConfig((prev) => ({ ...prev, api_base_url: String(value) || null }))
@@ -564,13 +566,13 @@ export default function AttendancePage() {
                             placeholder="https://bridge.example.local"
                           />
                           <FormField
-                            label="Bridge Key"
+                            label={tr("Bridge Key")}
                             type="password"
                             value={draftConfig.device_key ?? ""}
                             onChange={(value) =>
                               setDraftConfig((prev) => ({ ...prev, device_key: String(value) || null }))
                             }
-                            placeholder="Shared bridge secret"
+                            placeholder={tr("Shared bridge secret")}
                           />
                         </>
                       ) : null}
@@ -578,7 +580,7 @@ export default function AttendancePage() {
                       {draftConfig.provider === "zkteco-pull" ? (
                         <>
                           <FormField
-                            label="Device IP Address"
+                            label={tr("Device IP Address")}
                             value={draftConfig.ip_address ?? ""}
                             onChange={(value) =>
                               setDraftConfig((prev) => ({ ...prev, ip_address: String(value) || null }))
@@ -586,7 +588,7 @@ export default function AttendancePage() {
                             placeholder="192.168.1.201"
                           />
                           <FormField
-                            label="Port"
+                            label={tr("Port")}
                             type="number"
                             value={draftConfig.port}
                             onChange={(value) =>
@@ -597,21 +599,21 @@ export default function AttendancePage() {
                       ) : null}
 
                       <FormField
-                        label="Serial Number"
+                        label={tr("Serial Number")}
                         value={draftConfig.serial_number ?? ""}
                         onChange={(value) =>
                           setDraftConfig((prev) => ({ ...prev, serial_number: String(value) || null }))
                         }
-                        placeholder="Optional device serial"
+                        placeholder={tr("Optional device serial")}
                       />
                       <FormField
-                        label="Timezone"
+                        label={tr("Timezone")}
                         value={draftConfig.timezone}
                         onChange={(value) => setDraftConfig((prev) => ({ ...prev, timezone: String(value) }))}
-                        placeholder="Asia/Kabul"
+                        placeholder={tr("Asia/Kabul")}
                       />
                       <FormField
-                        label="Sync Interval (Minutes)"
+                        label={tr("Sync Interval (Minutes)")}
                         type="number"
                         value={draftConfig.sync_interval_minutes}
                         onChange={(value) =>
@@ -619,7 +621,7 @@ export default function AttendancePage() {
                         }
                       />
                       <FormField
-                        label="Employee Match Field"
+                        label={tr("Employee Match Field")}
                         type="select"
                         value={draftConfig.employee_match_field}
                         onChange={(value) =>
@@ -634,38 +636,38 @@ export default function AttendancePage() {
 
                     {!draftConfig.supports_biometric_user_id ? (
                       <div className="rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300">
-                        Employee biometric ID matching will activate after the backend biometric employee field is available.
+                        {tr("Employee biometric ID matching will activate after the backend biometric employee field is available.")}
                       </div>
                     ) : null}
 
                     <FormField
-                      label="Notes"
+                      label={tr("Notes")}
                       type="textarea"
                       value={draftConfig.notes ?? ""}
                       onChange={(value) => setDraftConfig((prev) => ({ ...prev, notes: String(value) || null }))}
-                      placeholder="How the local bridge is installed, device model, office notes..."
+                      placeholder={tr("How the local bridge is installed, device model, office notes...")}
                       rows={4}
                     />
 
                     <div className="grid gap-3">
                       <ToggleRow
-                        label="Active"
-                        description="Enable attendance ingestion for this configuration."
+                        label={tr("Active")}
+                        description={tr("Enable attendance ingestion for this configuration.")}
                         checked={draftConfig.is_active}
                         onChange={(next) => setDraftConfig((prev) => ({ ...prev, is_active: next }))}
                       />
                       <ToggleRow
-                        label="Auto Sync"
-                        description="Allow the bridge workflow to run on its configured sync interval."
+                        label={tr("Auto Sync")}
+                        description={tr("Allow the bridge workflow to run on its configured sync interval.")}
                         checked={draftConfig.auto_sync_enabled}
                         onChange={(next) => setDraftConfig((prev) => ({ ...prev, auto_sync_enabled: next }))}
                       />
                     </div>
 
                     <div className="rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-600 dark:border-[#2a2a3e] dark:bg-[#0a0a0f] dark:text-slate-300">
-                      The local bridge should post normalized punches to the public backend endpoint
-                      <span className="ml-1 font-semibold text-slate-900 dark:text-white">/api/attendance/bridge/punches</span>
-                      using the bridge key above.
+                      {tr("The local bridge should post normalized punches to the public backend endpoint")}{" "}
+                      <span className="ml-1 font-semibold text-slate-900 dark:text-white">/api/attendance/bridge/punches</span>{" "}
+                      {tr("using the bridge key above.")}
                     </div>
 
                     <div className="flex flex-col gap-3 sm:flex-row sm:flex-wrap">
@@ -675,7 +677,7 @@ export default function AttendancePage() {
                         disabled={saving}
                         className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
                       >
-                        {saving ? "Saving..." : "Save Settings"}
+                        {saving ? tr("Saving...") : tr("Save Settings")}
                       </button>
                       <button
                         type="button"
@@ -683,7 +685,7 @@ export default function AttendancePage() {
                         disabled={validating}
                         className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
                       >
-                        {validating ? "Validating..." : "Validate Connection"}
+                        {validating ? tr("Validating...") : tr("Validate Connection")}
                       </button>
                       <button
                         type="button"
@@ -691,7 +693,7 @@ export default function AttendancePage() {
                         disabled={syncing}
                         className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-white dark:text-slate-900 dark:hover:bg-slate-200"
                       >
-                        {syncing ? "Syncing..." : "Sync Now"}
+                        {syncing ? tr("Syncing...") : tr("Sync Now")}
                       </button>
                       {draftConfig.provider === "demo" ? (
                         <button
@@ -700,7 +702,7 @@ export default function AttendancePage() {
                           disabled={clearingDemo}
                           className="rounded-lg border border-red-300 px-4 py-2 text-sm font-medium text-red-700 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-red-500/30 dark:text-red-300 dark:hover:bg-red-500/10"
                         >
-                          {clearingDemo ? "Clearing..." : "Clear Demo Punches"}
+                          {clearingDemo ? tr("Clearing...") : tr("Clear Demo Punches")}
                         </button>
                       ) : null}
                     </div>
@@ -712,10 +714,9 @@ export default function AttendancePage() {
                 <div className="flex items-start gap-3">
                   <AlertTriangle className="mt-1 h-5 w-5 text-amber-500" />
                   <div>
-                    <div className="font-semibold text-slate-900 dark:text-white">Admin-only configuration</div>
+                    <div className="font-semibold text-slate-900 dark:text-white">{tr("Admin-only configuration")}</div>
                     <div className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                      Attendance monitoring is visible here, but only admin can change biometric device settings,
-                      validate connectivity, or trigger bridge sync manually.
+                      {tr("Attendance monitoring is visible here, but only admin can change biometric device settings, validate connectivity, or trigger bridge sync manually.")}
                     </div>
                   </div>
                 </div>

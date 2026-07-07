@@ -11,6 +11,7 @@ import { notifyError } from "@/lib/notify";
 import { materialsListLocal, materialsPullToLocal, warehousesListLocal, warehousesPullToLocal } from "@/modules/inventories/inventories.repo";
 import { projectsListLocal, projectsPullToLocal } from "@/modules/projects/projects.repo";
 import { stockMovementsListLocal, stockMovementsPullToLocal } from "@/modules/stock-movements/stock-movements.repo";
+import { useLanguage } from "../../context/LanguageContext";
 
 type SyncCompleteDetail = { syncedAny?: boolean; cleaned?: boolean; entities?: string[] };
 type MovementSyncEntity = "stock_movements" | "materials" | "warehouses" | "projects";
@@ -78,13 +79,13 @@ function qty(value: number): string {
   return new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(Number(value || 0));
 }
 
-function movementBadge(value: string) {
-  if (value === "OUT") return <Badge color="red">OUT</Badge>;
-  if (value === "IN") return <Badge color="emerald">IN</Badge>;
-  if (value.startsWith("TRANSFER")) return <Badge color="blue">{value}</Badge>;
-  if (value === "RETURN") return <Badge color="amber">RETURN</Badge>;
-  if (value === "ADJUSTMENT") return <Badge color="slate">ADJUSTMENT</Badge>;
-  return <Badge color="slate">{value || "UNKNOWN"}</Badge>;
+function movementBadge(value: string, tr: (text: string) => string) {
+  if (value === "OUT") return <Badge color="red">{tr("OUT")}</Badge>;
+  if (value === "IN") return <Badge color="emerald">{tr("IN")}</Badge>;
+  if (value.startsWith("TRANSFER")) return <Badge color="blue">{tr(value.replaceAll("_", " "))}</Badge>;
+  if (value === "RETURN") return <Badge color="amber">{tr("RETURN")}</Badge>;
+  if (value === "ADJUSTMENT") return <Badge color="slate">{tr("ADJUSTMENT")}</Badge>;
+  return <Badge color="slate">{tr(value || "UNKNOWN")}</Badge>;
 }
 
 function openMovementPrint(uuid: string): void {
@@ -174,6 +175,7 @@ function applyStockMovement(summary: StockSummaryRow, row: StockMovementRow) {
 }
 
 export default function InventoryMovementsPage() {
+  const { tr } = useLanguage();
   const [loading, setLoading] = useState(true);
   const [rows, setRows] = useState<StockMovementRow[]>([]);
   const [materials, setMaterials] = useState<MaterialRow[]>([]);
@@ -230,7 +232,7 @@ export default function InventoryMovementsPage() {
 
       await loadLocal();
       if (pullFailed && rows.length === 0) {
-        notifyError("Unable to refresh movement history from server. Using local data only.");
+        notifyError(tr("Unable to refresh movement history from server. Using local data only."));
       }
     } finally {
       if (showLoader) setLoading(false);
@@ -291,7 +293,7 @@ export default function InventoryMovementsPage() {
 
     for (const row of rows) {
       const warehouseKey = String(row.warehouse_uuid || row.warehouse_id || "unassigned");
-      const warehouseName = row.warehouse_name || "Unknown warehouse";
+      const warehouseName = row.warehouse_name || tr("Unknown warehouse");
       const existing = map.get(warehouseKey) ?? {
         key: warehouseKey,
         warehouse_name: warehouseName,
@@ -340,7 +342,7 @@ export default function InventoryMovementsPage() {
       if (!row.project_id && !row.project_name) continue;
 
       const projectKey = String(row.project_uuid || row.project_id || "unassigned");
-      const projectName = row.project_name || "Unknown project";
+      const projectName = row.project_name || tr("Unknown project");
       const existing = map.get(projectKey) ?? {
         key: projectKey,
         project_name: projectName,
@@ -396,9 +398,9 @@ export default function InventoryMovementsPage() {
 
       const existing = map.get(key) ?? {
         key,
-        warehouse_name: row.warehouse_name || "Unknown warehouse",
-        project_name: row.project_name || "No project",
-        material_name: row.material_name || "Material",
+        warehouse_name: row.warehouse_name || tr("Unknown warehouse"),
+        project_name: row.project_name || tr("No project"),
+        material_name: row.material_name || tr("Material"),
         unit: row.material_unit || "",
         inbound: 0,
         outbound: 0,
@@ -420,7 +422,7 @@ export default function InventoryMovementsPage() {
 
   const movementColumns = useMemo<Column<StockMovementRow>[]>(() => [
     { key: "movement_date", label: "Date", render: (item) => toDateLabel(item.movement_date) },
-    { key: "movement_type", label: "Type", render: (item) => movementBadge(item.movement_type) },
+    { key: "movement_type", label: tr("Type"), render: (item) => movementBadge(item.movement_type, tr) },
     { key: "material_name", label: "Material", render: (item) => item.material_name || "-" },
     { key: "warehouse_name", label: "Warehouse", render: (item) => item.warehouse_name || "-" },
     { key: "project_name", label: "Project", render: (item) => item.project_name || "-" },
@@ -436,11 +438,11 @@ export default function InventoryMovementsPage() {
           onClick={() => openMovementPrint(item.uuid)}
           className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 dark:border-[#2a2a3e] dark:bg-[#1a1a2e] dark:text-slate-200 dark:hover:bg-[#23233a]"
         >
-          {item.reference_type === "request_issue" ? "Print Issue" : "Print Record"}
+          {item.reference_type === "request_issue" ? tr("Print Issue") : tr("Print Record")}
         </button>
       ),
     },
-  ], []);
+  ], [tr]);
 
   const warehouseColumns = useMemo<Column<WarehouseSummaryRow>[]>(() => [
     { key: "warehouse_name", label: "Warehouse", render: (item) => <span className="font-semibold">{item.warehouse_name}</span> },
@@ -484,7 +486,7 @@ export default function InventoryMovementsPage() {
             onClick={() => { void refresh(); }}
             className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
           >
-            Sync Movements
+            {tr("Sync Movements")}
           </button>
         </PageHeader>
 
@@ -497,7 +499,7 @@ export default function InventoryMovementsPage() {
             { label: "Low Stock Materials", value: lowStockCount },
           ].map((card) => (
             <div key={card.label} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
-              <div className="text-sm font-medium text-slate-500">{card.label}</div>
+              <div className="text-sm font-medium text-slate-500">{tr(card.label)}</div>
               <div className="mt-2 text-3xl font-semibold text-slate-900 dark:text-white">{card.value}</div>
             </div>
           ))}
@@ -546,15 +548,15 @@ export default function InventoryMovementsPage() {
             />
           </div>
           <p className="mt-3 text-xs text-slate-500">
-            Warehouse and project summaries are calculated from the filtered movement ledger currently cached on this device.
+            {tr("Warehouse and project summaries are calculated from the filtered movement ledger currently cached on this device.")}
           </p>
         </div>
 
         <div className="mt-6 grid gap-6 xl:grid-cols-2">
           <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
             <div className="mb-3">
-              <h3 className="text-base font-semibold text-slate-900 dark:text-white">Warehouse Stock Summary</h3>
-              <p className="text-sm text-slate-500">Net stock movement and activity by warehouse.</p>
+              <h3 className="text-base font-semibold text-slate-900 dark:text-white">{tr("Warehouse Stock Summary")}</h3>
+              <p className="text-sm text-slate-500">{tr("Net stock movement and activity by warehouse.")}</p>
             </div>
             <DataTable
               columns={warehouseColumns}
@@ -568,8 +570,8 @@ export default function InventoryMovementsPage() {
 
           <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
             <div className="mb-3">
-              <h3 className="text-base font-semibold text-slate-900 dark:text-white">Project Usage Report</h3>
-              <p className="text-sm text-slate-500">Issue, return, and allocation totals per project.</p>
+              <h3 className="text-base font-semibold text-slate-900 dark:text-white">{tr("Project Usage Report")}</h3>
+              <p className="text-sm text-slate-500">{tr("Issue, return, and allocation totals per project.")}</p>
             </div>
             <DataTable
               columns={projectColumns}
@@ -584,8 +586,8 @@ export default function InventoryMovementsPage() {
 
         <div className="mt-6 rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
           <div className="mb-3">
-            <h3 className="text-base font-semibold text-slate-900 dark:text-white">Stock Summary By Warehouse / Project</h3>
-            <p className="text-sm text-slate-500">Movement-based material detail grouped by warehouse, project, and item.</p>
+            <h3 className="text-base font-semibold text-slate-900 dark:text-white">{tr("Stock Summary By Warehouse / Project")}</h3>
+            <p className="text-sm text-slate-500">{tr("Movement-based material detail grouped by warehouse, project, and item.")}</p>
           </div>
           <DataTable
             columns={stockColumns}
@@ -599,8 +601,8 @@ export default function InventoryMovementsPage() {
 
         <div className="mt-6 rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
           <div className="mb-3">
-            <h3 className="text-base font-semibold text-slate-900 dark:text-white">Movement Ledger</h3>
-            <p className="text-sm text-slate-500">Open any row as a printable material receipt or issue record.</p>
+            <h3 className="text-base font-semibold text-slate-900 dark:text-white">{tr("Movement Ledger")}</h3>
+            <p className="text-sm text-slate-500">{tr("Open any row as a printable material receipt or issue record.")}</p>
           </div>
           <DataTable
             columns={movementColumns}
@@ -612,12 +614,12 @@ export default function InventoryMovementsPage() {
             expandableRows
             renderExpandedRow={(row) => (
               <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-                <div><div className="text-xs uppercase tracking-wide text-slate-500">Reference Type</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{row.reference_type || "-"}</div></div>
-                <div><div className="text-xs uppercase tracking-wide text-slate-500">Approved By</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{row.approved_by_user_name || "-"}</div></div>
-                <div><div className="text-xs uppercase tracking-wide text-slate-500">Issued By</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{row.issued_by_user_name || "-"}</div></div>
+                <div><div className="text-xs uppercase tracking-wide text-slate-500">{tr("Reference Type")}</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{row.reference_type ? tr(row.reference_type.replaceAll("_", " ")) : "-"}</div></div>
+                <div><div className="text-xs uppercase tracking-wide text-slate-500">{tr("Approved By")}</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{row.approved_by_user_name || "-"}</div></div>
+                <div><div className="text-xs uppercase tracking-wide text-slate-500">{tr("Issued By")}</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{row.issued_by_user_name || "-"}</div></div>
                 <div className="flex items-end justify-between gap-3">
                   <div>
-                    <div className="text-xs uppercase tracking-wide text-slate-500">Item Reference</div>
+                    <div className="text-xs uppercase tracking-wide text-slate-500">{tr("Item Reference")}</div>
                     <div className="mt-1 font-medium text-slate-900 dark:text-white">{row.material_request_item_uuid || "-"}</div>
                   </div>
                   <button
@@ -625,11 +627,11 @@ export default function InventoryMovementsPage() {
                     onClick={() => openMovementPrint(row.uuid)}
                     className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 dark:border-[#2a2a3e] dark:bg-[#1a1a2e] dark:text-slate-200 dark:hover:bg-[#23233a]"
                   >
-                    {row.reference_type === "request_issue" ? "Print Issue" : "Print Record"}
+                    {row.reference_type === "request_issue" ? tr("Print Issue") : tr("Print Record")}
                   </button>
                 </div>
                 <div className="md:col-span-2 xl:col-span-4">
-                  <div className="text-xs uppercase tracking-wide text-slate-500">Notes</div>
+                  <div className="text-xs uppercase tracking-wide text-slate-500">{tr("Notes")}</div>
                   <div className="mt-1 font-medium text-slate-900 dark:text-white">{row.notes || "-"}</div>
                 </div>
               </div>

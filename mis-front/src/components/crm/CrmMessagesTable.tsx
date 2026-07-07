@@ -2,7 +2,9 @@
 
 import { Badge } from "@/components/ui/Badge";
 import { DataTable, type Column } from "@/components/ui/DataTable";
+import { getCrmMessageTypeLabel } from "@/modules/crm/crm-message-types";
 import type { CrmMessageRow } from "@/modules/crm/crm.repo";
+import { useLanguage } from "../../../app/context/LanguageContext";
 
 const statusColor: Record<CrmMessageRow["status"], "blue" | "emerald" | "red"> = {
   queued: "blue",
@@ -23,13 +25,14 @@ function formatDate(value: string | null): string {
 }
 
 export function CrmMessagesTable({ rows, loading, onRetry }: Props) {
+  const { tr } = useLanguage();
   const columns: Column<CrmMessageRow>[] = [
     { key: "customer_name", label: "Customer" },
     { key: "channel", label: "Channel", render: (item) => <span className="uppercase">{item.channel}</span> },
-    { key: "message_type", label: "Message Type" },
+    { key: "message_type", label: "Message Type", render: (item) => getCrmMessageTypeLabel(item.message_type) },
     { key: "installment_due_date", label: "Due Date", render: (item) => item.installment_due_date ?? "-" },
     { key: "status", label: "Status", render: (item) => <Badge color={statusColor[item.status]}>{item.status}</Badge> },
-    { key: "error_message", label: "Result", render: (item) => item.error_message ?? "Sent" },
+    { key: "error_message", label: "Result", render: (item) => item.error_message ? tr(item.error_message) : tr("Sent") },
     { key: "sent_at", label: "Sent At", render: (item) => formatDate(item.sent_at) },
   ];
 

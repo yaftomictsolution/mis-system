@@ -31,6 +31,7 @@ import {
 import { setPurchaseRequestDraft } from "@/modules/purchase-requests/purchase-request-draft";
 import { projectsListLocal, projectsPullToLocal } from "@/modules/projects/projects.repo";
 import type { RootState } from "@/store/store";
+import { useLanguage } from "../../context/LanguageContext";
 
 type MaterialRequestSyncEntity = "material_requests" | "materials" | "warehouses" | "projects";
 type SyncCompleteDetail = { syncedAny?: boolean; cleaned?: boolean; entities?: string[] };
@@ -97,7 +98,7 @@ function getReturnableQuantity(item: NonNullable<MaterialRequestRow["items"]>[nu
   return Math.max(0, Number(item.quantity_issued ?? 0) - Number(item.quantity_returned ?? 0));
 }
 
-function createIssueForm(row: MaterialRequestRow, materials: MaterialRow[]): IssueFormState {
+function createIssueForm(row: MaterialRequestRow, materials: MaterialRow[], tr: (text: string) => string): IssueFormState {
   return {
     issue_date: today(),
     notes: "",
@@ -106,7 +107,7 @@ function createIssueForm(row: MaterialRequestRow, materials: MaterialRow[]): Iss
       const material = materials.find((entry) => Number(entry.id) === Number(item.material_id));
       return {
         uuid: item.uuid,
-        material_name: item.material_name || material?.name || "Material",
+        material_name: item.material_name || material?.name || tr("Material"),
         quantity_requested: Number(item.quantity_requested ?? 0),
         quantity_approved: Number(item.quantity_approved ?? 0),
         quantity_issued: Number(item.quantity_issued ?? 0),
@@ -117,7 +118,7 @@ function createIssueForm(row: MaterialRequestRow, materials: MaterialRow[]): Iss
   };
 }
 
-function createReturnForm(row: MaterialRequestRow): ReturnFormState {
+function createReturnForm(row: MaterialRequestRow, tr: (text: string) => string): ReturnFormState {
   return {
     warehouse_id: row.warehouse_id ? String(row.warehouse_id) : "",
     return_date: today(),
@@ -128,7 +129,7 @@ function createReturnForm(row: MaterialRequestRow): ReturnFormState {
         if (quantityOnProject <= 0) return null;
         return {
           uuid: item.uuid,
-          material_name: item.material_name || "Material",
+          material_name: item.material_name || tr("Material"),
           unit: item.unit || "",
           quantity_issued: Number(item.quantity_issued ?? 0),
           quantity_returned: Number(item.quantity_returned ?? 0),
@@ -155,13 +156,13 @@ function normalizeForm(row: MaterialRequestRow): MaterialRequestFormState {
   };
 }
 
-function statusBadge(status: string) {
-  if (status === "pending_admin_approval") return <Badge color="amber">waiting approval</Badge>;
-  if (status === "approved") return <Badge color="blue">approved</Badge>;
-  if (status === "partial_issued") return <Badge color="amber">partial issued</Badge>;
-  if (status === "issued") return <Badge color="emerald">issued</Badge>;
-  if (status === "rejected") return <Badge color="red">rejected</Badge>;
-  return <Badge color="slate">{status || "draft"}</Badge>;
+function statusBadge(status: string, tr: (text: string) => string) {
+  if (status === "pending_admin_approval") return <Badge color="amber">{tr("Waiting Approval")}</Badge>;
+  if (status === "approved") return <Badge color="blue">{tr("Approved")}</Badge>;
+  if (status === "partial_issued") return <Badge color="amber">{tr("Partial Issued")}</Badge>;
+  if (status === "issued") return <Badge color="emerald">{tr("Issued")}</Badge>;
+  if (status === "rejected") return <Badge color="red">{tr("Rejected")}</Badge>;
+  return <Badge color="slate">{tr(status || "Draft")}</Badge>;
 }
 
 function openRequestPrint(uuid: string): void {
@@ -169,7 +170,7 @@ function openRequestPrint(uuid: string): void {
   window.open(`/print/material-requests/${uuid}/receipt`, "_blank", "noopener,noreferrer");
 }
 
-function getShortageDraftItems(row: MaterialRequestRow, materials: MaterialRow[]) {
+function getShortageDraftItems(row: MaterialRequestRow, materials: MaterialRow[], tr: (text: string) => string) {
   return (row.items ?? [])
     .map((item) => {
       const material = materials.find((entry) => Number(entry.id) === Number(item.material_id));
@@ -185,13 +186,14 @@ function getShortageDraftItems(row: MaterialRequestRow, materials: MaterialRow[]
         material_id: Number(item.material_id),
         quantity_requested: shortage,
         unit: item.unit || material?.unit || "pcs",
-        notes: `Shortage from ${row.request_no}`,
+        notes: `${tr("Shortage from")} ${row.request_no}`, 
       };
     })
     .filter((item): item is { material_id: number; quantity_requested: number; unit: string; notes: string } => Boolean(item));
 }
 
 export default function MaterialRequestsPage() {
+  const { tr } = useLanguage();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -274,12 +276,12 @@ export default function MaterialRequestsPage() {
 
       const localSnapshot = await loadLocal();
       if (showFailureToast && materialRequestPullFailed && localSnapshot.requestCount === 0) {
-        notifyError("Unable to refresh material requests from server. Using local data only.");
+        notifyError(tr("Unable to refresh material requests from server. Using local data only."));
       }
     } finally {
       if (showLoader) setLoading(false);
     }
-  }, [loadLocal]);
+  }, [loadLocal, tr]);
 
   useEffect(() => {
     void refresh();
@@ -325,9 +327,9 @@ export default function MaterialRequestsPage() {
 
   const tableRows = useMemo<MaterialRequestTableRow[]>(() => rows.map((row) => ({
     ...row,
-    project_label: row.project_name || (row.project_id ? `Project ${row.project_id}` : "No project"),
+    project_label: row.project_name || (row.project_id ? `${tr("Project")} ${row.project_id}` : tr("No project")), 
     search_materials: (row.items ?? []).map((item) => item.material_name || "").join(" "),
-  })), [rows]);
+  })), [rows, tr]);
 
   const filteredTableRows = useMemo(() => {
     if (activeQueue === "waiting-approval") {
@@ -376,22 +378,22 @@ export default function MaterialRequestsPage() {
 
   const openIssue = useCallback((row: MaterialRequestRow) => {
     setIssueTarget(row);
-    setIssueForm(createIssueForm(row, materials));
+    setIssueForm(createIssueForm(row, materials, tr));
     setIssueError(null);
     setIssueOpen(true);
-  }, [materials]);
+  }, [materials, tr]);
 
   const openReturn = useCallback((row: MaterialRequestRow) => {
     setReturnTarget(row);
-    setReturnForm(createReturnForm(row));
+    setReturnForm(createReturnForm(row, tr));
     setReturnError(null);
     setReturnOpen(true);
-  }, []);
+  }, [tr]);
 
   const openPurchaseRequest = useCallback((row: MaterialRequestRow) => {
-    const shortageItems = getShortageDraftItems(row, materials);
+    const shortageItems = getShortageDraftItems(row, materials, tr);
     if (!shortageItems.length) {
-      notifyError("This request does not currently need a purchase request because warehouse stock is enough.");
+      notifyError(tr("This request does not currently need a purchase request because warehouse stock is enough."));
       return;
     }
 
@@ -402,12 +404,12 @@ export default function MaterialRequestsPage() {
       source_material_request_no: row.request_no,
       project_id: row.project_id ?? null,
       warehouse_id: row.warehouse_id,
-      notes: `Auto-generated from ${row.request_no} because stock was not enough for issuance.`,
+      notes: `${tr("Auto-generated from")} ${row.request_no} ${tr("because stock was not enough for issuance.")}`, 
       items: shortageItems,
     });
 
     router.push("/purchase-requests");
-  }, [materials, router]);
+  }, [materials, router, tr]);
 
   const closeIssue = useCallback(() => {
     setIssueOpen(false);
@@ -464,11 +466,11 @@ export default function MaterialRequestsPage() {
       closeForm();
       await loadLocal();
     } catch (error: unknown) {
-      setFormError(error instanceof Error ? error.message : "Unable to save material request.");
+      setFormError(error instanceof Error ? tr(error.message) : tr("Unable to save material request."));
     } finally {
       setSaving(false);
     }
-  }, [closeForm, editing?.uuid, form, loadLocal, saving]);
+  }, [closeForm, editing?.uuid, form, loadLocal, saving, tr]);
 
   const submitIssue = useCallback(async () => {
     if (!issueTarget || saving) return;
@@ -484,11 +486,11 @@ export default function MaterialRequestsPage() {
       closeIssue();
       await loadLocal();
     } catch (error: unknown) {
-      setIssueError(error instanceof Error ? error.message : "Unable to issue material request.");
+      setIssueError(error instanceof Error ? tr(error.message) : tr("Unable to issue material request."));
     } finally {
       setSaving(false);
     }
-  }, [closeIssue, issueForm, issueTarget, loadLocal, saving]);
+  }, [closeIssue, issueForm, issueTarget, loadLocal, saving, tr]);
 
   const submitReturn = useCallback(async () => {
     if (!returnTarget || saving) return;
@@ -509,11 +511,11 @@ export default function MaterialRequestsPage() {
       closeReturn();
       await loadLocal();
     } catch (error: unknown) {
-      setReturnError(error instanceof Error ? error.message : "Unable to return materials.");
+      setReturnError(error instanceof Error ? tr(error.message) : tr("Unable to return materials."));
     } finally {
       setSaving(false);
     }
-  }, [closeReturn, loadLocal, returnForm, returnTarget, saving]);
+  }, [closeReturn, loadLocal, returnForm, returnTarget, saving, tr]);
 
   const handleApprove = useCallback(async (row: MaterialRequestRow) => {
     try {
@@ -545,18 +547,18 @@ export default function MaterialRequestsPage() {
   }, [loadLocal, pendingDelete]);
 
   const columns = useMemo<Column<MaterialRequestTableRow>[]>(() => [
-    { key: "request_no", label: "Request", render: (item) => <span className="font-semibold">{item.request_no}</span> },
-    { key: "requested_by_name", label: "Requested By", render: (item) => item.requested_by_name || item.requested_by_user_name || item.requested_by_employee_name || "-" },
-    { key: "warehouse_name", label: "Warehouse", render: (item) => item.warehouse_name || "-" },
-    { key: "project_label", label: "Project", render: (item) => item.project_label },
-    { key: "items_count", label: "Items", render: (item) => String(item.items?.length ?? 0) },
-    { key: "status", label: "Status", render: (item) => statusBadge(item.status) },
-    { key: "requested_at", label: "Requested", render: (item) => toDateLabel(item.requested_at) },
+    { key: "request_no", label: tr("Request"), render: (item) => <span className="font-semibold">{item.request_no}</span> },
+    { key: "requested_by_name", label: tr("Requested By"), render: (item) => item.requested_by_name || item.requested_by_user_name || item.requested_by_employee_name || "-" },
+    { key: "warehouse_name", label: tr("Warehouse"), render: (item) => item.warehouse_name || "-" },
+    { key: "project_label", label: tr("Project"), render: (item) => item.project_label },
+    { key: "items_count", label: tr("Items"), render: (item) => String(item.items?.length ?? 0) },
+    { key: "status", label: tr("Status"), render: (item) => statusBadge(item.status, tr) },
+    { key: "requested_at", label: tr("Requested"), render: (item) => toDateLabel(item.requested_at) },
     {
       key: "workflow",
-      label: "Workflow",
+      label: tr("Workflow"),
       render: (item) => {
-        const shortageItems = getShortageDraftItems(item, materials);
+        const shortageItems = getShortageDraftItems(item, materials, tr);
         const hasReturnableItems = (item.items ?? []).some((row) => getReturnableQuantity(row) > 0);
         const canCreatePurchaseRequest =
           canCreatePurchaseFromShortage &&
@@ -567,27 +569,27 @@ export default function MaterialRequestsPage() {
           <div className="flex flex-wrap justify-end gap-2">
             {canCreate && item.can_edit && (
               <>
-                <button type="button" onClick={() => openEdit(item)} className={`${actionBtn} border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100`}>Edit</button>
+                <button type="button" onClick={() => openEdit(item)} className={`${actionBtn} border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100`}>{tr("Edit")}</button>
               </>
             )}
             {canCreate && item.can_delete && (
-              <button type="button" onClick={() => setPendingDelete(item)} className={`${actionBtn} border border-red-200 bg-red-50 text-red-700 hover:bg-red-100`}>Delete</button>
+              <button type="button" onClick={() => setPendingDelete(item)} className={`${actionBtn} border border-red-200 bg-red-50 text-red-700 hover:bg-red-100`}>{tr("Delete")}</button>
             )}
             {canApprove && item.status === "pending_admin_approval" && (
               <>
-                <button type="button" onClick={() => setApproveTarget(item)} className={`${actionBtn} border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100`}>Approve</button>
-                <button type="button" onClick={() => setRejectTarget(item)} className={`${actionBtn} border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200`}>Reject</button>
+                <button type="button" onClick={() => setApproveTarget(item)} className={`${actionBtn} border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100`}>{tr("Approve")}</button>
+                <button type="button" onClick={() => setRejectTarget(item)} className={`${actionBtn} border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200`}>{tr("Reject")}</button>
               </>
             )}
             {canIssue && (item.status === "approved" || item.status === "partial_issued") && (
-              <button type="button" onClick={() => openIssue(item)} className={`${actionBtn} border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100`}>Issue</button>
+              <button type="button" onClick={() => openIssue(item)} className={`${actionBtn} border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100`}>{tr("Issue")}</button>
             )}
             {canReturn && hasReturnableItems && (item.status === "partial_issued" || item.status === "issued") && (
-              <button type="button" onClick={() => openReturn(item)} className={`${actionBtn} border border-purple-200 bg-purple-50 text-purple-700 hover:bg-purple-100`}>Return</button>
+              <button type="button" onClick={() => openReturn(item)} className={`${actionBtn} border border-purple-200 bg-purple-50 text-purple-700 hover:bg-purple-100`}>{tr("Return")}</button>
             )}
             {canCreatePurchaseRequest && (
               <button type="button" onClick={() => openPurchaseRequest(item)} className={`${actionBtn} border border-violet-200 bg-violet-50 text-violet-700 hover:bg-violet-100`}>
-                Create Purchase Request
+                {tr("Create Purchase Request")}
               </button>
             )}
             <button
@@ -595,34 +597,38 @@ export default function MaterialRequestsPage() {
               onClick={() => openRequestPrint(item.uuid)}
               className={`${actionBtn} border border-slate-200 bg-slate-50 text-slate-700 hover:bg-slate-100`}
             >
-              {item.issue_receipt_no ? "Print Receipt" : "Print Record"}
+              {item.issue_receipt_no ? tr("Print Receipt") : tr("Print Record")}
             </button>
           </div>
         );
       },
     },
-  ], [canApprove, canCreate, canCreatePurchaseFromShortage, canIssue, canReturn, materials, openEdit, openIssue, openPurchaseRequest, openReturn]);
+  ], [canApprove, canCreate, canCreatePurchaseFromShortage, canIssue, canReturn, materials, openEdit, openIssue, openPurchaseRequest, openReturn, tr]);
 
   return (
     <RequirePermission permission={["material_requests.view", "inventory.request"]}>
       <div className="mx-auto max-w-[1600px] p-6 lg:p-8">
-        <PageHeader title="Material Requests" subtitle="Project managers submit requests, admins approve them, warehouse issues materials after approval, and project managers can return issued stock.">
+      
+          <PageHeader
+            title={tr("Material Requests")}
+            subtitle={tr("Project managers submit requests, admins approve them, warehouse issues materials after approval, and project managers can return issued stock.")}
+          > 
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => { void refresh(); }} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]">Sync Requests</button>
-            {canCreate && <button type="button" onClick={openCreate} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-700">Create Request</button>}
+            <button type="button" onClick={() => { void refresh(); }} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]">{tr("Sync Requests")}</button>
+            {canCreate && <button type="button" onClick={openCreate} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-700">{tr("Create Request")}</button>}
           </div>
         </PageHeader>
 
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           {[{ label: "Pending", value: summary.pending }, { label: "Approved", value: summary.approved }, { label: "Partial Issued", value: summary.partial }, { label: "Issued", value: summary.issued }].map((card) => (
             <div key={card.label} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
-              <div className="text-sm font-medium text-slate-500">{card.label}</div>
+              <div className="text-sm font-medium text-slate-500">{tr(card.label)}</div>
               <div className="mt-2 text-3xl font-semibold text-slate-900 dark:text-white">{card.value}</div>
             </div>
           ))}
         </div>
 
-        <div className="mt-6 flex flex-wrap gap-2">
+       <div className="mt-6 flex flex-wrap gap-2">
           {[
             { key: "all", label: "All Requests", count: tableRows.length },
             { key: "waiting-approval", label: "Waiting Approval", count: summary.pending },
@@ -641,7 +647,7 @@ export default function MaterialRequestsPage() {
                     : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-[#2a2a3e] dark:bg-[#12121a] dark:text-slate-300 dark:hover:bg-[#1a1a2e]"
                 }`}
               >
-                <span>{item.label}</span>
+                <span>{tr(item.label)}</span>
                 <span className="rounded-full bg-black/5 px-2 py-0.5 text-xs dark:bg-white/10">{item.count}</span>
               </button>
             );
@@ -660,13 +666,13 @@ export default function MaterialRequestsPage() {
             renderExpandedRow={(row) => (
               <div className="space-y-4">
                 <div className="grid gap-3 md:grid-cols-4">
-                  <div><div className="text-xs uppercase tracking-wide text-slate-500">Project</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{row.project_label}</div></div>
-                  <div><div className="text-xs uppercase tracking-wide text-slate-500">Requested By</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{row.requested_by_name || row.requested_by_user_name || row.requested_by_employee_name || "-"}</div></div>
-                  <div><div className="text-xs uppercase tracking-wide text-slate-500">Requested</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{toDateLabel(row.requested_at)}</div></div>
-                  <div><div className="text-xs uppercase tracking-wide text-slate-500">Issued At</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{toDateLabel(row.issued_at)}</div></div>
+                  <div><div className="text-xs uppercase tracking-wide text-slate-500">{tr("Project")}</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{row.project_label}</div></div>
+                  <div><div className="text-xs uppercase tracking-wide text-slate-500">{tr("Requested By")}</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{row.requested_by_name || row.requested_by_user_name || row.requested_by_employee_name || "-"}</div></div>
+                  <div><div className="text-xs uppercase tracking-wide text-slate-500">{tr("Requested")}</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{toDateLabel(row.requested_at)}</div></div>
+                  <div><div className="text-xs uppercase tracking-wide text-slate-500">{tr("Issued At")}</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{toDateLabel(row.issued_at)}</div></div>
                   <div className="flex items-end justify-between gap-3">
                     <div>
-                      <div className="text-xs uppercase tracking-wide text-slate-500">Receipt</div>
+                      <div className="text-xs uppercase tracking-wide text-slate-500">{tr("Receipt")}</div>
                       <div className="mt-1 font-medium text-slate-900 dark:text-white">{row.issue_receipt_no || "-"}</div>
                     </div>
                     <button
@@ -674,7 +680,7 @@ export default function MaterialRequestsPage() {
                       onClick={() => openRequestPrint(row.uuid)}
                       className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-semibold text-slate-700 transition-colors hover:bg-slate-100 dark:border-[#2a2a3e] dark:bg-[#1a1a2e] dark:text-slate-200 dark:hover:bg-[#23233a]"
                     >
-                      {row.issue_receipt_no ? "Print Receipt" : "Print Record"}
+                      {row.issue_receipt_no ? tr("Print Receipt") : tr("Print Record")}
                     </button>
                   </div>
                 </div>
@@ -683,20 +689,20 @@ export default function MaterialRequestsPage() {
                   <table className="w-full text-left text-sm">
                     <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500 dark:bg-[#0a0a0f] dark:text-slate-400">
                       <tr>
-                        <th className="px-4 py-3">Material</th>
-                        <th className="px-4 py-3">Unit</th>
-                        <th className="px-4 py-3">Requested</th>
-                        <th className="px-4 py-3">Approved</th>
-                        <th className="px-4 py-3">Issued</th>
-                        <th className="px-4 py-3">Returned</th>
-                        <th className="px-4 py-3">On Project</th>
-                        <th className="px-4 py-3">Remaining</th>
+                        <th className="px-4 py-3">{tr("Material")}</th>
+                        <th className="px-4 py-3">{tr("Unit")}</th>
+                        <th className="px-4 py-3">{tr("Requested")}</th>
+                        <th className="px-4 py-3">{tr("Approved")}</th>
+                        <th className="px-4 py-3">{tr("Issued")}</th>
+                        <th className="px-4 py-3">{tr("Returned")}</th>
+                        <th className="px-4 py-3">{tr("On Project")}</th>
+                        <th className="px-4 py-3">{tr("Remaining")}</th>
                       </tr>
                     </thead>
                     <tbody>
                       {(row.items ?? []).map((item) => (
                         <tr key={item.uuid} className="border-t border-slate-200 dark:border-[#2a2a3e]">
-                          <td className="px-4 py-3 font-medium text-slate-900 dark:text-white">{item.material_name || "Material"}</td>
+                          <td className="px-4 py-3 font-medium text-slate-900 dark:text-white">{item.material_name || tr("Material")}</td>
                           <td className="px-4 py-3 text-slate-700 dark:text-slate-300">{item.unit}</td>
                           <td className="px-4 py-3 text-slate-700 dark:text-slate-300">{qty(item.quantity_requested)}</td>
                           <td className="px-4 py-3 text-slate-700 dark:text-slate-300">{qty(item.quantity_approved)}</td>
@@ -715,43 +721,43 @@ export default function MaterialRequestsPage() {
         </div>
       </div>
 
-      <Modal isOpen={formOpen} onClose={closeForm} title={editing ? "Edit Material Request" : "Create Material Request"} size="xl">
+      <Modal isOpen={formOpen} onClose={closeForm} title={editing ? tr("Edit Material Request") : tr("Create Material Request")} size="xl">
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-            <FormField label="Warehouse" type="select" value={form.warehouse_id} onChange={(value) => setForm((prev) => ({ ...prev, warehouse_id: String(value) }))} options={warehouseOptions} required />
+            <FormField label={tr("Warehouse")} type="select" value={form.warehouse_id} onChange={(value) => setForm((prev) => ({ ...prev, warehouse_id: String(value) }))} options={warehouseOptions} required />
             <FormField
-              label="Project"
+              label={tr("Project")}
               type="select"
               value={form.project_id}
               onChange={(value) => setForm((prev) => ({ ...prev, project_id: String(value) }))}
               options={projectOptions}
-              placeholder="Select project"
+              placeholder={tr("Select project")}
             />
           </div>
-          <FormField label="Notes" type="textarea" value={form.notes} onChange={(value) => setForm((prev) => ({ ...prev, notes: String(value) }))} rows={3} />
+          <FormField label={tr("Notes")} type="textarea" value={form.notes} onChange={(value) => setForm((prev) => ({ ...prev, notes: String(value) }))} rows={3} />
 
           <div className="rounded-xl border border-slate-200 dark:border-[#2a2a3e]">
             <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-[#2a2a3e]">
               <div>
-                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Requested Items</h3>
-                <p className="text-xs text-slate-500">Add one or more materials to this request.</p>
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{tr("Requested Items")}</h3>
+                <p className="text-xs text-slate-500">{tr("Add one or more materials to this request.")}</p>
               </div>
-              <button type="button" onClick={() => setForm((prev) => ({ ...prev, items: [...prev.items, createItem()] }))} className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100">Add Item</button>
+              <button type="button" onClick={() => setForm((prev) => ({ ...prev, items: [...prev.items, createItem()] }))} className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100">{tr("Add Item")}</button>
             </div>
             <div className="space-y-4 p-4">
               {form.items.map((item, index) => (
                 <div key={item.uuid} className="rounded-lg border border-slate-200 p-4 dark:border-[#2a2a3e]">
                   <div className="mb-3 flex items-center justify-between">
-                    <div className="text-sm font-semibold text-slate-900 dark:text-white">Item {index + 1}</div>
-                    {form.items.length > 1 && <button type="button" onClick={() => setForm((prev) => ({ ...prev, items: prev.items.filter((entry) => entry.uuid !== item.uuid) }))} className="text-xs font-semibold text-red-600 hover:text-red-700">Remove</button>}
+                    <div className="text-sm font-semibold text-slate-900 dark:text-white">{tr("Item")} {index + 1}</div>
+                    {form.items.length > 1 && <button type="button" onClick={() => setForm((prev) => ({ ...prev, items: prev.items.filter((entry) => entry.uuid !== item.uuid) }))} className="text-xs font-semibold text-red-600 hover:text-red-700">{tr("Remove")}</button>}
                   </div>
                   <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
-                    <FormField label="Material" type="select" value={item.material_id} onChange={(value) => setItemField(item.uuid, "material_id", String(value))} options={materialOptions} required />
-                    <FormField label="Unit" value={item.unit} onChange={(value) => setItemField(item.uuid, "unit", String(value))} required />
-                    <FormField label="Quantity Requested" type="number" value={item.quantity_requested} onChange={(value) => setItemField(item.uuid, "quantity_requested", String(value))} required />
+                    <FormField label={tr("Material")} type="select" value={item.material_id} onChange={(value) => setItemField(item.uuid, "material_id", String(value))} options={materialOptions} required />
+                    <FormField label={tr("Unit")} value={item.unit} onChange={(value) => setItemField(item.uuid, "unit", String(value))} required />
+                    <FormField label={tr("Quantity Requested")} type="number" value={item.quantity_requested} onChange={(value) => setItemField(item.uuid, "quantity_requested", String(value))} required />
                   </div>
                   <div className="mt-3">
-                    <FormField label="Item Notes" type="textarea" value={item.notes} onChange={(value) => setItemField(item.uuid, "notes", String(value))} rows={2} />
+                    <FormField label={tr("Item Notes")} type="textarea" value={item.notes} onChange={(value) => setItemField(item.uuid, "notes", String(value))} rows={2} />
                   </div>
                 </div>
               ))}
@@ -760,70 +766,70 @@ export default function MaterialRequestsPage() {
 
           {formError && <p className="text-sm text-red-600">{formError}</p>}
           <div className="flex justify-end gap-3">
-            <button type="button" onClick={closeForm} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]">Cancel</button>
-            <button type="button" disabled={saving} onClick={() => { void submitForm(); }} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60">{saving ? "Saving..." : editing ? "Update Request" : "Create Request"}</button>
+            <button type="button" onClick={closeForm} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]">{tr("Cancel")}</button>
+            <button type="button" disabled={saving} onClick={() => { void submitForm(); }} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60">{saving ? tr("Saving...") : editing ? tr("Update Request") : tr("Create Request")}</button>
           </div>
         </div>
       </Modal>
 
-      <Modal isOpen={issueOpen} onClose={closeIssue} title={issueTarget ? `Issue ${issueTarget.request_no}` : "Issue Material Request"} size="xl">
+      <Modal isOpen={issueOpen} onClose={closeIssue} title={issueTarget ? `${tr("Issue")} ${issueTarget.request_no}` : tr("Issue Material Request")} size="xl">
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-            <FormField label="Issue Date" type="date" value={issueForm.issue_date} onChange={(value) => setIssueForm((prev) => ({ ...prev, issue_date: String(value) }))} required />
+            <FormField label={tr("Issue Date")} type="date" value={issueForm.issue_date} onChange={(value) => setIssueForm((prev) => ({ ...prev, issue_date: String(value) }))} required />
           </div>
-          <FormField label="Issue Notes" type="textarea" value={issueForm.notes} onChange={(value) => setIssueForm((prev) => ({ ...prev, notes: String(value) }))} rows={3} />
+          <FormField label={tr("Issue Notes")} type="textarea" value={issueForm.notes} onChange={(value) => setIssueForm((prev) => ({ ...prev, notes: String(value) }))} rows={3} />
           <div className="space-y-3">
             {issueForm.items.map((item) => (
               <div key={item.uuid} className="rounded-lg border border-slate-200 p-4 dark:border-[#2a2a3e]">
                 <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-6">
-                  <div><div className="text-xs uppercase tracking-wide text-slate-500">Material</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{item.material_name}</div></div>
-                  <div><div className="text-xs uppercase tracking-wide text-slate-500">Requested</div><div className="mt-1 text-slate-700 dark:text-slate-300">{qty(item.quantity_requested)}</div></div>
-                  <div><div className="text-xs uppercase tracking-wide text-slate-500">Approved</div><div className="mt-1 text-slate-700 dark:text-slate-300">{qty(item.quantity_approved)}</div></div>
-                  <div><div className="text-xs uppercase tracking-wide text-slate-500">Issued</div><div className="mt-1 text-slate-700 dark:text-slate-300">{qty(item.quantity_issued)}</div></div>
-                  <div><div className="text-xs uppercase tracking-wide text-slate-500">Available Stock</div><div className="mt-1 text-slate-700 dark:text-slate-300">{qty(item.available_stock)}</div></div>
-                  <FormField label="Issue Now" type="number" value={item.quantity_issue_now} onChange={(value) => setIssueForm((prev) => ({ ...prev, items: prev.items.map((entry) => entry.uuid === item.uuid ? { ...entry, quantity_issue_now: String(value) } : entry) }))} />
+                  <div><div className="text-xs uppercase tracking-wide text-slate-500">{tr("Material")}</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{item.material_name}</div></div>
+                  <div><div className="text-xs uppercase tracking-wide text-slate-500">{tr("Requested")}</div><div className="mt-1 text-slate-700 dark:text-slate-300">{qty(item.quantity_requested)}</div></div>
+                  <div><div className="text-xs uppercase tracking-wide text-slate-500">{tr("Approved")}</div><div className="mt-1 text-slate-700 dark:text-slate-300">{qty(item.quantity_approved)}</div></div>
+                  <div><div className="text-xs uppercase tracking-wide text-slate-500">{tr("Issued")}</div><div className="mt-1 text-slate-700 dark:text-slate-300">{qty(item.quantity_issued)}</div></div>
+                  <div><div className="text-xs uppercase tracking-wide text-slate-500">{tr("Available Stock")}</div><div className="mt-1 text-slate-700 dark:text-slate-300">{qty(item.available_stock)}</div></div>
+                  <FormField label={tr("Issue Now")} type="number" value={item.quantity_issue_now} onChange={(value) => setIssueForm((prev) => ({ ...prev, items: prev.items.map((entry) => entry.uuid === item.uuid ? { ...entry, quantity_issue_now: String(value) } : entry) }))} />
                 </div>
               </div>
             ))}
           </div>
           {issueError && <p className="text-sm text-red-600">{issueError}</p>}
           <div className="flex justify-end gap-3">
-            <button type="button" onClick={closeIssue} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]">Cancel</button>
-            <button type="button" disabled={saving} onClick={() => { void submitIssue(); }} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60">{saving ? "Issuing..." : "Issue Materials"}</button>
+            <button type="button" onClick={closeIssue} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]">{tr("Cancel")}</button>
+            <button type="button" disabled={saving} onClick={() => { void submitIssue(); }} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60">{saving ? tr("Issuing...") : tr("Issue Materials")}</button>
           </div>
         </div>
       </Modal>
 
-      <Modal isOpen={returnOpen} onClose={closeReturn} title={returnTarget ? `Return ${returnTarget.request_no}` : "Return Materials"} size="xl">
+      <Modal isOpen={returnOpen} onClose={closeReturn} title={returnTarget ? `${tr("Return")} ${returnTarget.request_no}` : tr("Return Materials")} size="xl">
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-            <FormField label="Return Warehouse" type="select" value={returnForm.warehouse_id} onChange={(value) => setReturnForm((prev) => ({ ...prev, warehouse_id: String(value) }))} options={warehouseOptions} required />
-            <FormField label="Return Date" type="date" value={returnForm.return_date} onChange={(value) => setReturnForm((prev) => ({ ...prev, return_date: String(value) }))} required />
+            <FormField label={tr("Return Warehouse")} type="select" value={returnForm.warehouse_id} onChange={(value) => setReturnForm((prev) => ({ ...prev, warehouse_id: String(value) }))} options={warehouseOptions} required />
+            <FormField label={tr("Return Date")} type="date" value={returnForm.return_date} onChange={(value) => setReturnForm((prev) => ({ ...prev, return_date: String(value) }))} required />
           </div>
-          <FormField label="Return Notes" type="textarea" value={returnForm.notes} onChange={(value) => setReturnForm((prev) => ({ ...prev, notes: String(value) }))} rows={3} />
+          <FormField label={tr("Return Notes")} type="textarea" value={returnForm.notes} onChange={(value) => setReturnForm((prev) => ({ ...prev, notes: String(value) }))} rows={3} />
           <div className="space-y-3">
             {returnForm.items.map((item) => (
               <div key={item.uuid} className="rounded-lg border border-slate-200 p-4 dark:border-[#2a2a3e]">
                 <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-6">
-                  <div><div className="text-xs uppercase tracking-wide text-slate-500">Material</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{item.material_name}</div></div>
-                  <div><div className="text-xs uppercase tracking-wide text-slate-500">Unit</div><div className="mt-1 text-slate-700 dark:text-slate-300">{item.unit || "-"}</div></div>
-                  <div><div className="text-xs uppercase tracking-wide text-slate-500">Issued</div><div className="mt-1 text-slate-700 dark:text-slate-300">{qty(item.quantity_issued)}</div></div>
-                  <div><div className="text-xs uppercase tracking-wide text-slate-500">Returned</div><div className="mt-1 text-slate-700 dark:text-slate-300">{qty(item.quantity_returned)}</div></div>
-                  <div><div className="text-xs uppercase tracking-wide text-slate-500">On Project</div><div className="mt-1 text-slate-700 dark:text-slate-300">{qty(item.quantity_on_project)}</div></div>
-                  <FormField label="Return Now" type="number" value={item.quantity_return_now} onChange={(value) => setReturnForm((prev) => ({ ...prev, items: prev.items.map((entry) => entry.uuid === item.uuid ? { ...entry, quantity_return_now: String(value) } : entry) }))} />
+                  <div><div className="text-xs uppercase tracking-wide text-slate-500">{tr("Material")}</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{item.material_name}</div></div>
+                  <div><div className="text-xs uppercase tracking-wide text-slate-500">{tr("Unit")}</div><div className="mt-1 text-slate-700 dark:text-slate-300">{item.unit || "-"}</div></div>
+                  <div><div className="text-xs uppercase tracking-wide text-slate-500">{tr("Issued")}</div><div className="mt-1 text-slate-700 dark:text-slate-300">{qty(item.quantity_issued)}</div></div>
+                  <div><div className="text-xs uppercase tracking-wide text-slate-500">{tr("Returned")}</div><div className="mt-1 text-slate-700 dark:text-slate-300">{qty(item.quantity_returned)}</div></div>
+                  <div><div className="text-xs uppercase tracking-wide text-slate-500">{tr("On Project")}</div><div className="mt-1 text-slate-700 dark:text-slate-300">{qty(item.quantity_on_project)}</div></div>
+                  <FormField label={tr("Return Now")} type="number" value={item.quantity_return_now} onChange={(value) => setReturnForm((prev) => ({ ...prev, items: prev.items.map((entry) => entry.uuid === item.uuid ? { ...entry, quantity_return_now: String(value) } : entry) }))} />
                 </div>
               </div>
             ))}
             {!returnForm.items.length && (
               <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-sm text-slate-600 dark:border-slate-600 dark:bg-[#11111a] dark:text-slate-300">
-                No issued material is currently available to return for this request.
+                {tr("No issued material is currently available to return for this request.")}
               </div>
             )}
           </div>
           {returnError && <p className="text-sm text-red-600">{returnError}</p>}
           <div className="flex justify-end gap-3">
-            <button type="button" onClick={closeReturn} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]">Cancel</button>
-            <button type="button" disabled={saving || !returnForm.items.length} onClick={() => { void submitReturn(); }} className="rounded-lg bg-purple-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-purple-700 disabled:cursor-not-allowed disabled:opacity-60">{saving ? "Saving..." : "Return Materials"}</button>
+            <button type="button" onClick={closeReturn} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]">{tr("Cancel")}</button>
+            <button type="button" disabled={saving || !returnForm.items.length} onClick={() => { void submitReturn(); }} className="rounded-lg bg-purple-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-purple-700 disabled:cursor-not-allowed disabled:opacity-60">{saving ? tr("Saving...") : tr("Return Materials")}</button>
           </div>
         </div>
       </Modal>
@@ -836,9 +842,9 @@ export default function MaterialRequestsPage() {
             void handleApprove(approveTarget);
           }
         }}
-        title="Approve Material Request"
-        message={`Approve material request ${approveTarget?.request_no ?? ""}?`}
-        confirmLabel="Approve"
+        title={tr("Approve Material Request")}
+        message={`${tr("Approve material request")} ${approveTarget?.request_no ?? ""}?`}
+        confirmLabel={tr("Approve")}
         confirmVariant="success"
       />
 
@@ -850,17 +856,17 @@ export default function MaterialRequestsPage() {
             void handleReject(rejectTarget);
           }
         }}
-        title="Reject Material Request"
-        message={`Reject material request ${rejectTarget?.request_no ?? ""}?`}
-        confirmLabel="Reject"
+        title={tr("Reject Material Request")}
+        message={`${tr("Reject material request")} ${rejectTarget?.request_no ?? ""}?`}
+        confirmLabel={tr("Reject")}
       />
 
       <ConfirmDialog
         isOpen={Boolean(pendingDelete)}
         onClose={() => setPendingDelete(null)}
         onConfirm={() => { void confirmDelete(); }}
-        title="Delete Material Request"
-        message="Are you sure you want to delete this material request?"
+        title={tr("Delete Material Request")}
+        message={tr("Are you sure you want to delete this material request?")}
       />
     </RequirePermission>
   );

@@ -35,6 +35,7 @@ import { notifyError } from "@/lib/notify";
 import { hasAnyRole } from "@/lib/permissions";
 import { useSelector } from "react-redux";
 import type { RootState } from "@/store/store";
+import { useLanguage } from "../../context/LanguageContext";
 
 type Option = {
   id: number;
@@ -178,6 +179,7 @@ function buildAdvancePaidDateByRentalUuid(
 }
 
 export default function RentalsPage() {
+  const { tr } = useLanguage();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -298,12 +300,12 @@ export default function RentalsPage() {
       setLatestBillByRentalUuid(buildLatestBillByRentalUuid(updatedRentals.items, updatedPayments.items));
 
       if (pullFailed && localRentals.items.length === 0 && updatedRentals.items.length === 0) {
-        notifyError("Unable to load rentals from server. Check connection or login session.");
+        notifyError(tr("Unable to load rentals from server. Check connection or login session."));
       }
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [tr]);
 
   useEffect(() => {
     void Promise.all([refresh(), loadLookups()]);
@@ -373,11 +375,11 @@ export default function RentalsPage() {
 
   const openEdit = useCallback((row: ApartmentRentalRow) => {
     if (isPendingApprovalRentalStatus(row.status)) {
-      notifyError("Record is locked awaiting admin approval.");
+      notifyError(tr("Record is locked awaiting admin approval."));
       return;
     }
     if (String(row.status ?? "").trim().toLowerCase() === "rejected") {
-      notifyError("Rejected rentals cannot be edited. Delete the record if needed.");
+      notifyError(tr("Rejected rentals cannot be edited. Delete the record if needed."));
       return;
     }
     setEditing(row);
@@ -391,7 +393,7 @@ export default function RentalsPage() {
       notes: "",
     });
     setShowForm(true);
-  }, []);
+  }, [tr]);
 
   const closeFormModal = useCallback(() => {
     setShowForm(false);
@@ -402,7 +404,7 @@ export default function RentalsPage() {
   const handleSave = useCallback(async () => {
     if (saving) return;
     if (!canCreateRental) {
-      notifyError("Only Admin and Apartment Manager can create rental contracts.");
+      notifyError(tr("Only Admin and Apartment Manager can create rental contracts."));
       return;
     }
 
@@ -412,23 +414,23 @@ export default function RentalsPage() {
     const advanceMonths = Number(form.advance_months);
 
     if (!apartmentId || !tenantId) {
-      notifyError("Apartment and tenant are required.");
+      notifyError(tr("Apartment and tenant are required."));
       return;
     }
     if (!form.contract_start.trim()) {
-      notifyError("Contract start date is required.");
+      notifyError(tr("Contract start date is required."));
       return;
     }
     if (!editing && !form.contract_end.trim()) {
-      notifyError("Contract end date is required.");
+      notifyError(tr("Contract end date is required."));
       return;
     }
     if (!Number.isFinite(monthlyRent) || monthlyRent <= 0) {
-      notifyError("Monthly rent must be greater than 0.");
+      notifyError(tr("Monthly rent must be greater than 0."));
       return;
     }
     if (!Number.isFinite(advanceMonths) || advanceMonths <= 0) {
-      notifyError("Advance months must be greater than 0.");
+      notifyError(tr("Advance months must be greater than 0."));
       return;
     }
 
@@ -460,7 +462,7 @@ export default function RentalsPage() {
     finally {
       setSaving(false);
     }
-  }, [canCreateRental, closeFormModal, editing, form, loadLookups, refresh, saving]);
+  }, [canCreateRental, closeFormModal, editing, form, loadLookups, refresh, saving, tr]);
 
   const confirmDelete = useCallback(async () => {
     if (!pendingDelete?.uuid) return;
@@ -524,27 +526,27 @@ export default function RentalsPage() {
   const openBillPrint = useCallback((payment: RentalPaymentRow, rental: ApartmentRentalRow) => {
     if (typeof window === "undefined") return;
     if (!payment.uuid || !rental.uuid) {
-      notifyError("Bill print is not available for this record yet.");
+      notifyError(tr("Bill print is not available for this record yet."));
       return;
     }
 
     const url = `/print/rentals/${encodeURIComponent(rental.uuid)}/bill/${encodeURIComponent(payment.uuid)}`;
     const popup = window.open(url, "_blank");
     if (!popup) {
-      notifyError("Unable to open print window. Please allow popups and try again.");
+      notifyError(tr("Unable to open print window. Please allow popups and try again."));
     }
-  }, []);
+  }, [tr]);
 
   const submitBill = useCallback(async (printAfterGenerate = false) => {
     if (!billForm.rental?.uuid || billForm.submitting) return;
 
     const amountDue = Number(billForm.amount_due);
     if (!Number.isFinite(amountDue) || amountDue <= 0) {
-      notifyError("Bill amount must be greater than 0.");
+      notifyError(tr("Bill amount must be greater than 0."));
       return;
     }
     if (!billForm.due_date.trim()) {
-      notifyError("Due date is required.");
+      notifyError(tr("Due date is required."));
       return;
     }
 
@@ -567,7 +569,7 @@ export default function RentalsPage() {
     finally {
       setBillForm((prev) => ({ ...prev, submitting: false }));
     }
-  }, [billForm, closeBillModal, loadLookups, openBillPrint, refresh]);
+  }, [billForm, closeBillModal, loadLookups, openBillPrint, refresh, tr]);
 
   const openCloseModal = useCallback((row: ApartmentRentalRow) => {
     setCloseForm({
@@ -628,7 +630,7 @@ export default function RentalsPage() {
         key: "status",
         label: "Status",
         render: (item) => (
-          <Badge color={statusColor[item.status] ?? "blue"}>{formatRentalStatus(item.status)}</Badge>
+          <Badge color={statusColor[item.status] ?? "blue"}>{tr(formatRentalStatus(item.status))}</Badge>
         ),
       },
       {
@@ -647,7 +649,7 @@ export default function RentalsPage() {
               }}
               className="rounded-md bg-slate-700 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              {canPrint ? "Print Bill" : "No Bill"}
+              {canPrint ? tr("Print Bill") : tr("No Bill")}
             </button>
           );
         },
@@ -673,7 +675,7 @@ export default function RentalsPage() {
                   onClick={() => setPendingApprove(item)}
                   className="rounded-md bg-indigo-600 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-indigo-700"
                 >
-                  Approve
+                  {tr("Approve")}
                 </button>
               )}
               {canApproveRental && waitingApproval && (
@@ -682,7 +684,7 @@ export default function RentalsPage() {
                   onClick={() => setPendingReject(item)}
                   className="rounded-md bg-rose-600 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-rose-700"
                 >
-                  Reject
+                  {tr("Reject")}
                 </button>
               )}
               <button
@@ -691,7 +693,7 @@ export default function RentalsPage() {
                 onClick={() => openBill(item)}
                 className="rounded-md bg-blue-600 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                Generate Bill
+                {tr("Generate Bill")}
               </button>
               <button
                 type="button"
@@ -701,7 +703,7 @@ export default function RentalsPage() {
                 }}
                 className="rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                Handover
+                {tr("Handover")}
               </button>
               <button
                 type="button"
@@ -709,7 +711,7 @@ export default function RentalsPage() {
                 onClick={() => openCloseModal(item)}
                 className="rounded-md bg-amber-600 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                Close
+                {tr("Close")}
               </button>
             </div>
           );
@@ -726,6 +728,7 @@ export default function RentalsPage() {
       openBill,
       openBillPrint,
       openCloseModal,
+      tr,
     ]
   );
 
@@ -733,48 +736,48 @@ export default function RentalsPage() {
     (item: ApartmentRentalRow) => (
       <div className="grid gap-3 text-sm text-slate-700 dark:text-slate-300 md:grid-cols-3">
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Contract</div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{tr("Contract")}</div>
           <div>{`${toDateLabel(item.contract_start)} -> ${toDateLabel(item.contract_end)}`}</div>
         </div>
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Advance Months</div>
-          <div>{item.advance_months} months</div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{tr("Advance Months")}</div>
+          <div>{item.advance_months} {tr("months")}</div>
         </div>
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Advance Required</div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{tr("Advance Required")}</div>
           <div>{money(item.advance_required_amount)}</div>
         </div>
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Advance Paid</div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{tr("Advance Paid")}</div>
           <div>{money(item.advance_paid_amount)}</div>
         </div>
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Advance Remaining</div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{tr("Advance Remaining")}</div>
           <div className={item.advance_remaining_amount > 0 ? "text-amber-600 font-semibold" : "text-emerald-600 font-semibold"}>
             {money(item.advance_remaining_amount)}
           </div>
         </div>
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Grand Total Paid</div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{tr("Grand Total Paid")}</div>
           <div className="font-semibold text-emerald-700 dark:text-emerald-400">{money(item.total_paid_amount)}</div>
         </div>
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Advance Paid Date</div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{tr("Advance Paid Date")}</div>
           <div>{toDateLabel(advancePaidDateByRentalUuid.get(item.uuid))}</div>
         </div>
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Possession</div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{tr("Possession")}</div>
           <div>
-            <Badge color={item.key_handover_status === "handed_over" ? "emerald" : "amber"}>{item.key_handover_status}</Badge>
+            <Badge color={item.key_handover_status === "handed_over" ? "emerald" : "amber"}>{tr(String(item.key_handover_status ?? "").replaceAll("_", " "))}</Badge>
           </div>
         </div>
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Approval</div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{tr("Approval")}</div>
           <div>
             {String(item.status ?? "").trim().toLowerCase() === "rejected" ? (
-              <Badge color="red">rejected by admin</Badge>
+              <Badge color="red">{tr("rejected by admin")}</Badge>
             ) : isPendingApprovalRentalStatus(item.status) ? (
-              <Badge color="amber">waiting approval</Badge>
+              <Badge color="amber">{tr("waiting approval")}</Badge>
             ) : item.approved_at ? (
               `${item.approved_by_name || "Admin"} | ${toDateLabel(item.approved_at)}`
             ) : (
@@ -783,12 +786,12 @@ export default function RentalsPage() {
           </div>
         </div>
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Next Due</div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{tr("Next Due")}</div>
           <div>{toDateLabel(item.next_due_date)}</div>
         </div>
       </div>
     ),
-    [advancePaidDateByRentalUuid]
+    [advancePaidDateByRentalUuid, tr]
   );
 
   return (
@@ -801,7 +804,7 @@ export default function RentalsPage() {
               onClick={openCreate}
               className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700"
             >
-              Create Rental
+              {tr("Create Rental")}
             </button>
           )}
         </PageHeader>
@@ -817,7 +820,7 @@ export default function RentalsPage() {
                   : "border border-slate-300 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-600 dark:bg-[#12121a] dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
               }`}
             >
-              All Rentals ({rows.length})
+              {tr("All Rentals")} ({rows.length})
             </button>
             <button
               type="button"
@@ -828,7 +831,7 @@ export default function RentalsPage() {
                   : "border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-300 dark:hover:bg-amber-500/20"
               }`}
             >
-              Pending Approval ({pendingApprovalCount})
+              {tr("Pending Approval")} ({pendingApprovalCount})
             </button>
           </div>
         )}
@@ -855,7 +858,7 @@ export default function RentalsPage() {
       <Modal
         isOpen={showForm}
         onClose={closeFormModal}
-        title={editing ? `Edit Rental ${editing.rental_id || ""}` : "Create Rental Contract"}
+        title={editing ? `${tr("Edit Rental")} ${editing.rental_id || ""}` : "Create Rental Contract"}
         size="lg"
       >
         <div className="space-y-4">
@@ -913,7 +916,7 @@ export default function RentalsPage() {
           </div>
           {!editing && (
             <p className="text-xs text-slate-500 dark:text-slate-400">
-              Payment is not collected here. After admin approval, finance will be notified to process the advance payment from the rental payments page.
+              {tr("Payment is not collected here. After admin approval, finance will be notified to process the advance payment from the rental payments page.")}
             </p>
           )}
           {!editing && (
@@ -929,7 +932,7 @@ export default function RentalsPage() {
               onClick={closeFormModal}
               className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
             >
-              Cancel
+              {tr("Cancel")}
             </button>
             <button
               type="button"
@@ -939,7 +942,7 @@ export default function RentalsPage() {
               }}
               className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {saving ? "Saving..." : editing ? "Update Rental" : "Create Rental"}
+              {saving ? tr("Saving...") : editing ? tr("Update Rental") : tr("Create Rental")}
             </button>
           </div>
         </div>
@@ -948,7 +951,7 @@ export default function RentalsPage() {
       <Modal
         isOpen={Boolean(billForm.rental)}
         onClose={closeBillModal}
-        title={billForm.rental ? `Generate Bill - ${billForm.rental.rental_id}` : "Generate Bill"}
+        title={billForm.rental ? `${tr("Generate Bill")} - ${billForm.rental.rental_id}` : "Generate Bill"}
         size="md"
       >
         <div className="space-y-4">
@@ -1002,7 +1005,7 @@ export default function RentalsPage() {
               onClick={closeBillModal}
               className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
             >
-              Cancel
+              {tr("Cancel")}
             </button>
             <button
               type="button"
@@ -1012,7 +1015,7 @@ export default function RentalsPage() {
               }}
               className="rounded-lg border border-blue-600 px-4 py-2 text-sm font-medium text-blue-700 transition-colors hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-blue-500 dark:text-blue-300 dark:hover:bg-blue-500/10"
             >
-              {billForm.submitting ? "Generating..." : "Generate Bill"}
+              {billForm.submitting ? tr("Generating...") : tr("Generate Bill")}
             </button>
             <button
               type="button"
@@ -1022,7 +1025,7 @@ export default function RentalsPage() {
               }}
               className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {billForm.submitting ? "Generating..." : "Generate & Print Bill"}
+              {billForm.submitting ? tr("Generating...") : tr("Generate & Print Bill")}
             </button>
           </div>
         </div>
@@ -1031,7 +1034,7 @@ export default function RentalsPage() {
       <Modal
         isOpen={Boolean(closeForm.rental)}
         onClose={closeCloseModal}
-        title={closeForm.rental ? `Close Rental - ${closeForm.rental.rental_id}` : "Close Rental"}
+        title={closeForm.rental ? `${tr("Close Rental")} - ${closeForm.rental.rental_id}` : "Close Rental"}
         size="sm"
       >
         <div className="space-y-4">
@@ -1064,7 +1067,7 @@ export default function RentalsPage() {
               onClick={closeCloseModal}
               className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
             >
-              Cancel
+              {tr("Cancel")}
             </button>
             <button
               type="button"
@@ -1074,7 +1077,7 @@ export default function RentalsPage() {
               }}
               className="rounded-lg bg-amber-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {closeForm.submitting ? "Saving..." : "Close Rental"}
+              {closeForm.submitting ? tr("Saving...") : tr("Close Rental")}
             </button>
           </div>
         </div>
@@ -1086,8 +1089,8 @@ export default function RentalsPage() {
         onConfirm={() => {
           void confirmDelete();
         }}
-        title="Delete Rental"
-        message={`Are you sure you want to delete rental ${pendingDelete?.rental_id ?? ""}?`}
+        title={tr("Delete Rental")}
+        message={`${tr("Are you sure you want to delete rental")} ${pendingDelete?.rental_id ?? ""}?`}
       />
       <ConfirmDialog
         isOpen={Boolean(pendingApprove)}
@@ -1095,8 +1098,8 @@ export default function RentalsPage() {
         onConfirm={() => {
           void confirmApprove();
         }}
-        title="Approve Rental"
-        message={`Approve rental ${pendingApprove?.rental_id ?? ""}? Finance will be notified and the advance payment will move to the rental payments page.`}
+        title={tr("Approve Rental")}
+        message={`${tr("Approve rental")} ${pendingApprove?.rental_id ?? ""}? ${tr("Finance will be notified and the advance payment will move to the rental payments page.")}`}
         confirmLabel="Approve"
       />
       <ConfirmDialog
@@ -1105,8 +1108,8 @@ export default function RentalsPage() {
         onConfirm={() => {
           void confirmReject();
         }}
-        title="Reject Rental"
-        message={`Reject rental ${pendingReject?.rental_id ?? ""}? The request will be marked rejected by admin and can be deleted later.`}
+        title={tr("Reject Rental")}
+        message={`${tr("Reject rental")} ${pendingReject?.rental_id ?? ""}? ${tr("The request will be marked rejected by admin and can be deleted later.")}`}
         confirmLabel="Reject"
       />
       <ConfirmDialog
@@ -1115,8 +1118,8 @@ export default function RentalsPage() {
         onConfirm={() => {
           void confirmHandover();
         }}
-        title="Handover Key"
-        message={`Are you sure you want to hand over the keys for rental ${pendingHandover?.rental_id ?? ""}?`}
+        title={tr("Handover Key")}
+        message={`${tr("Are you sure you want to hand over the keys for rental")} ${pendingHandover?.rental_id ?? ""}?`}
       />
     </RequirePermission>
   );

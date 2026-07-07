@@ -7,6 +7,7 @@ import type {
   DocumentTypeOption,
 } from "@/modules/documents/documents.repo";
 import { DocumentFileDropzone } from "@/components/documents/DocumentFileDropzone";
+import { useLanguage } from "../../../app/context/LanguageContext";
 
 type Props = {
   module: DocumentModuleKey;
@@ -45,6 +46,7 @@ export function DocumentUploadForm({
   onClearFiles,
   onSubmit,
 }: Props) {
+  const { tr } = useLanguage();
   const selectedTypeLabel = useMemo(
     () => documentTypes.find((item) => item.value === selectedDocumentType)?.label ?? "document type",
     [documentTypes, selectedDocumentType]
@@ -53,15 +55,15 @@ export function DocumentUploadForm({
   return (
     <section className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
       <div className="mb-4">
-        <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Upload Documents</h2>
+        <h2 className="text-lg font-semibold text-slate-900 dark:text-white">{tr("Upload Documents")}</h2>
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Drag and drop multiple files, or browse from your device, then attach them to the selected record.
+          {tr("Drag and drop multiple files, or browse from your device, then attach them to the selected record.")}
         </p>
       </div>
 
       <div className="grid gap-4 lg:grid-cols-3">
         <label className="block">
-          <span className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">Module</span>
+          <span className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">{tr("Module")}</span>
           <select
             value={module}
             onChange={(event) => onModuleChange(event.target.value as DocumentModuleKey)}
@@ -69,14 +71,14 @@ export function DocumentUploadForm({
           >
             {moduleOptions.map((option) => (
               <option key={option.value} value={option.value}>
-                {option.label}
+                {tr(option.label)}
               </option>
             ))}
           </select>
         </label>
 
         <label className="block">
-          <span className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">Document Type</span>
+          <span className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">{tr("Document Type")}</span>
           <select
             value={selectedDocumentType}
             onChange={(event) => onDocumentTypeChange(event.target.value)}
@@ -84,11 +86,11 @@ export function DocumentUploadForm({
             className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition focus:border-blue-500 disabled:cursor-not-allowed disabled:opacity-60 dark:border-[#2a2a3e] dark:bg-[#0a0a0f] dark:text-white"
           >
             {documentTypes.length === 0 ? (
-              <option value="">No document types configured</option>
+              <option value="">{tr("No document types configured")}</option>
             ) : (
               documentTypes.map((type) => (
                 <option key={type.value} value={type.value}>
-                  {type.label}
+                  {tr(type.label)}
                 </option>
               ))
             )}
@@ -96,7 +98,7 @@ export function DocumentUploadForm({
         </label>
 
         <label className="block">
-          <span className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">Record</span>
+          <span className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">{tr("Record")}</span>
           <select
             value={selectedReferenceId}
             onChange={(event) => onReferenceChange(event.target.value)}
@@ -104,9 +106,9 @@ export function DocumentUploadForm({
             className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition focus:border-blue-500 disabled:cursor-not-allowed disabled:opacity-60 dark:border-[#2a2a3e] dark:bg-[#0a0a0f] dark:text-white"
           >
             {loadingReferences ? (
-              <option value="">Loading records...</option>
+              <option value="">{tr("Loading records...")}</option>
             ) : references.length === 0 ? (
-              <option value="">No records available</option>
+              <option value="">{tr("No records available")}</option>
             ) : (
               references.map((reference) => (
                 <option key={reference.id} value={String(reference.id)}>
@@ -125,10 +127,10 @@ export function DocumentUploadForm({
         onClearFiles={onClearFiles}
         disabled={saving}
         title="Drop files here"
-        subtitle={`Upload multiple files at once and attach them as ${selectedTypeLabel} to the selected record.`}
+        subtitle={`${tr("Upload multiple files at once and attach them as")} ${tr(selectedTypeLabel)} ${tr("to the selected record.")}`}
         summaryDetails={[
-          { label: "Module", value: moduleOptions.find((item) => item.value === module)?.label ?? module },
-          { label: "Type", value: selectedTypeLabel },
+          { label: "Module", value: tr(moduleOptions.find((item) => item.value === module)?.label ?? module) },
+          { label: "Type", value: tr(selectedTypeLabel) },
           { label: "Files Ready", value: String(files.length) },
         ]}
       />
@@ -140,7 +142,7 @@ export function DocumentUploadForm({
           onClick={onSubmit}
           className="rounded-lg bg-blue-600 px-4 py-2.5 text-sm font-medium text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
         >
-          {saving ? "Uploading..." : `Upload ${files.length || ""} ${files.length === 1 ? "Document" : "Documents"}`.trim()}
+          {saving ? tr("Uploading...") : `${tr("Upload")} ${files.length || ""} ${tr(files.length === 1 ? "Document" : "Documents")}`.trim()}
         </button>
       </div>
     </section>

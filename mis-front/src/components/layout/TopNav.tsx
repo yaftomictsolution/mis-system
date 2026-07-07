@@ -7,7 +7,6 @@ import {
   AlertTriangle,
   Bell,
   ChevronDown,
-  Clock,
   FileText,
   CheckCircle2,
   LogOut,
@@ -26,6 +25,7 @@ import { notifyInfo } from "@/lib/notify";
 import { hasAnyRole } from "@/lib/permissions";
 import { toggleSidebar } from "@/store/uiSlice";
 import { useTheme } from "../../../app/context/ThemeContext";
+import { useLanguage } from "../../../app/context/LanguageContext";
 import CacheStatus from "./CacheStatus";
 import { useSyncWidget } from "@/sync/useSyncWidget";
 import { subscribeAppEvent } from "@/lib/appEvents";
@@ -79,19 +79,33 @@ function getInitials(name: string): string {
   return (words[0].slice(0, 1) + words[1].slice(0, 1)).toUpperCase();
 }
 
-function formatRelativeTime(iso: string | null): string {
+function formatRelativeTime(
+  iso: string | null,
+  t: (key: string, fallback?: string, options?: { count?: number; params?: Record<string, string | number | boolean | null | undefined> }) => string
+): string {
   if (!iso) return "-";
   const time = Date.parse(iso);
   if (!Number.isFinite(time)) return "-";
 
   const diffSeconds = Math.max(0, Math.floor((Date.now() - time) / 1000));
-  if (diffSeconds < 60) return "just now";
-  if (diffSeconds < 3600) return `${Math.floor(diffSeconds / 60)} min ago`;
-  if (diffSeconds < 86400) return `${Math.floor(diffSeconds / 3600)} hr ago`;
-  return `${Math.floor(diffSeconds / 86400)} day ago`;
+  if (diffSeconds < 60) return t("common.time.justNow", "just now");
+  if (diffSeconds < 3600) {
+    const count = Math.floor(diffSeconds / 60);
+    return t("common.time.minutesAgo", "{{count}} min ago", { count, params: { count } });
+  }
+  if (diffSeconds < 86400) {
+    const count = Math.floor(diffSeconds / 3600);
+    return t("common.time.hoursAgo", "{{count}} hr ago", { count, params: { count } });
+  }
+
+  const count = Math.floor(diffSeconds / 86400);
+  return t("common.time.daysAgo", "{{count}} day ago", { count, params: { count } });
 }
 
-function mapApiNotification(item: AdminNotificationRow): DashboardNotification {
+function mapApiNotification(
+  item: AdminNotificationRow,
+  t: (key: string, fallback?: string, options?: { count?: number; params?: Record<string, string | number | boolean | null | undefined> }) => string
+): DashboardNotification {
   const category = String(item.category ?? "").trim().toLowerCase();
   const unread = !item.read_at;
   const actionUrl = typeof item.data?.action_url === "string" ? String(item.data.action_url).trim() : "";
@@ -130,9 +144,9 @@ function mapApiNotification(item: AdminNotificationRow): DashboardNotification {
 
   return {
     id: item.id,
-    title: item.title || "Notification",
+    title: item.title || t("common.notifications.titleDefault", "Notification"),
     description: item.message || "",
-    time: formatRelativeTime(item.created_at),
+    time: formatRelativeTime(item.created_at, t),
     tone,
     unread,
     icon,
@@ -168,9 +182,9 @@ export default function TopNav() {
   const dispatch = useDispatch<AppDispatch>();
   const user = useSelector((state: RootState) => state.auth.user);
   const { theme, toggleTheme } = useTheme();
+  const { language, setLanguage, t, tr } = useLanguage();
   const { online } = useSyncWidget();
 
-  const [time, setTime] = useState<string | null>(null);
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [notifications, setNotifications] = useState<DashboardNotification[]>([]);
@@ -217,7 +231,7 @@ export default function TopNav() {
       setNotificationsLoading(true);
       try {
         const page = await notificationsListMine({ page: 1, perPage: 20 });
-        const mapped = page.items.map(mapApiNotification);
+        const mapped = page.items.map((item) => mapApiNotification(item, t));
         setNotifications(mapped);
 
         if (showAdminToast && canApproveSales) {
@@ -228,14 +242,24 @@ export default function TopNav() {
           if (saleApprovalCount > 0) {
             const key = `sale-approval-alert-${user.id}-${new Date().toDateString()}`;
             if (!sessionStorage.getItem(key)) {
-              notifyInfo(`${saleApprovalCount} apartment sale(s) are waiting for admin approval.`);
+              notifyInfo(
+                t("layout.topNav.saleApprovalWaiting", "{{count}} apartment sales are waiting for admin approval.", {
+                  count: saleApprovalCount,
+                  params: { count: saleApprovalCount },
+                })
+              );
               sessionStorage.setItem(key, "1");
             }
           }
           if (deedCount > 0) {
             const key = `deed-alert-${user.id}-${new Date().toDateString()}`;
             if (!sessionStorage.getItem(key)) {
-              notifyInfo(`${deedCount} sale(s) are ready for deed approval.`);
+              notifyInfo(
+                t("layout.topNav.deedApprovalReady", "{{count}} sales are ready for deed approval.", {
+                  count: deedCount,
+                  params: { count: deedCount },
+                })
+              );
               sessionStorage.setItem(key, "1");
             }
           }
@@ -247,7 +271,12 @@ export default function TopNav() {
           if (rentalFinanceCount > 0) {
             const key = `rental-finance-alert-${user.id}-${new Date().toDateString()}`;
             if (!sessionStorage.getItem(key)) {
-              notifyInfo(`${rentalFinanceCount} rental payment(s) are ready for finance processing.`);
+              notifyInfo(
+                t("layout.topNav.rentalFinanceReady", "{{count}} rental payments are ready for finance processing.", {
+                  count: rentalFinanceCount,
+                  params: { count: rentalFinanceCount },
+                })
+              );
               sessionStorage.setItem(key, "1");
             }
           }
@@ -258,7 +287,7 @@ export default function TopNav() {
         setNotificationsLoading(false);
       }
     },
-    [canApproveSales, canProcessFinance, notificationsEnabled, user]
+    [canApproveSales, canProcessFinance, notificationsEnabled, t, user]
   );
 
   useEffect(() => {
@@ -276,13 +305,6 @@ export default function TopNav() {
     });
 
     return unsubscribe;
-  }, []);
-
-  useEffect(() => {
-    const update = () => setTime(new Date().toLocaleTimeString([], { hour12: false }));
-    update();
-    const timer = setInterval(update, 1000);
-    return () => clearInterval(timer);
   }, []);
 
   useEffect(() => {
@@ -342,7 +364,7 @@ export default function TopNav() {
 
   const toggleNotifications = () => {
     if (!notificationsEnabled) {
-      notifyInfo("In-app notifications are disabled in Settings.");
+      notifyInfo(tr("In-app notifications are disabled in Settings."));
       return;
     }
     setIsNotificationsOpen((isOpen) => {
@@ -394,7 +416,7 @@ export default function TopNav() {
       return;
     }
     if (item.saleUuid) {
-      router.push(`/apartment-sales/${item.saleUuid}/financial`);
+      router.push(`/apartment-sale-financial?uuid=${encodeURIComponent(item.saleUuid)}`);
     }
   };
 
@@ -436,19 +458,19 @@ export default function TopNav() {
 
   return (
     <div className="sticky top-0 z-30">
-      <header className="h-16 flex items-center justify-between px-4 lg:px-8 border-b border-slate-200 dark:border-[#2a2a3e] bg-white/80 dark:bg-[#12121a]/50 backdrop-blur-md transition-colors duration-300">
+      <header className="topnav-shell h-16 flex items-center justify-between px-4 lg:px-8 border-b border-slate-200 dark:border-[#2a2a3e] bg-white/80 dark:bg-[#12121a]/50 transition-colors duration-300">
       <div className="flex items-center gap-4">
         <button
           onClick={() => dispatch(toggleSidebar())}
           className="p-2 hover:bg-slate-100 dark:hover:bg-[#1a1a2e] rounded-lg text-slate-500 dark:text-slate-400 lg:hidden transition-colors"
           type="button"
-          aria-label="Toggle sidebar"
+          aria-label={t("common.navigation.toggleSidebar", "Toggle sidebar")}
         >
           <Menu size={24} />
         </button>
         <div className="flex items-center gap-4">
           <h2 className="text-lg font-semibold text-slate-900 dark:text-white tracking-tight hidden sm:block">
-            Operations Command Center
+            {t("operationsCommandCenter", "Operations Command Center")}
           </h2>
           <div className="h-4 w-[1px] bg-slate-200 dark:bg-[#2a2a3e] hidden sm:block" />
           <div className="flex flex-col items-start gap-1">
@@ -471,7 +493,7 @@ export default function TopNav() {
                   }`}
                 />
               </span>
-              {online ? "ONLINE SYSTEM" : "OFFLINE SYSTEM"}
+              {online ? t("onlineSystem", "ONLINE SYSTEM") : t("offlineSystem", "OFFLINE SYSTEM")}
             </span>
           </div>
         </div>
@@ -488,15 +510,11 @@ export default function TopNav() {
           <div className="mr-3 hidden md:block">
             <CacheStatus />
           </div>
-          <div className="flex items-center gap-2 text-sm font-mono text-slate-600 dark:text-slate-300 bg-slate-100 dark:bg-[#1a1a2e] px-3 py-1.5 rounded border border-slate-200 dark:border-[#2a2a3e] min-w-[72px]">
-            <Clock className="w-3.5 h-3.5 text-blue-500 dark:text-blue-400 shrink-0" />
-            {time ?? "--:--:--"}
-          </div>
           <button
             onClick={toggleTheme}
             className="p-1.5 rounded-lg bg-slate-100 dark:bg-[#1a1a2e] border border-slate-200 dark:border-[#2a2a3e] text-slate-500 dark:text-slate-400 hover:text-amber-500 dark:hover:text-amber-400 transition-colors"
             type="button"
-            title="Toggle Theme"
+            title={tr("Toggle Theme")}
           >
             {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
           </button>
@@ -505,6 +523,8 @@ export default function TopNav() {
         <div className="flex items-center gap-3">
           <button
             type="button"
+            title={t("common.actions.search", "Search")}
+            aria-label={t("common.actions.search", "Search")}
             className="p-2 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors hover:bg-slate-100 dark:hover:bg-[#1a1a2e] rounded-lg"
           >
             <Search className="w-4 h-4" />
@@ -516,6 +536,8 @@ export default function TopNav() {
               onClick={toggleNotifications}
               aria-expanded={isNotificationsOpen}
               aria-haspopup="menu"
+              aria-label={t("layout.topNav.notifications", "Notifications")}
+              title={t("layout.topNav.notifications", "Notifications")}
               className={`relative rounded-lg p-2 transition-colors ${
                 notificationsEnabled
                   ? "text-slate-500 hover:bg-slate-100 hover:text-slate-900 dark:text-slate-400 dark:hover:bg-[#1a1a2e] dark:hover:text-white"
@@ -532,10 +554,18 @@ export default function TopNav() {
               <div className="absolute right-0 top-[calc(100%+10px)] w-[min(92vw,360px)] rounded-xl border border-slate-200 dark:border-[#2a2a3e] bg-white dark:bg-[#12121a] shadow-xl dark:shadow-black/40 z-50 overflow-hidden">
                 <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200 dark:border-[#2a2a3e]">
                   <div>
-                    <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">Notifications</p>
+                    <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">{t("notifications", "Notifications")}</p>
                     <p className="text-[10px] text-slate-500 mt-1">
-                      {unreadCount} unread updates
-                      {canApproveSales && unreadApprovalCount > 0 ? ` | ${unreadApprovalCount} approval alerts` : ""}
+                      {t("common.notifications.unreadUpdates", "{{count}} unread updates", {
+                        count: unreadCount,
+                        params: { count: unreadCount },
+                      })}
+                      {canApproveSales && unreadApprovalCount > 0
+                        ? ` | ${t("common.notifications.approvalAlerts", "{{count}} approval alerts", {
+                            count: unreadApprovalCount,
+                            params: { count: unreadApprovalCount },
+                          })}`
+                        : ""}
                     </p>
                   </div>
                   <div className="flex items-center gap-3">
@@ -546,7 +576,7 @@ export default function TopNav() {
                       }}
                       className="text-[10px] font-semibold uppercase tracking-wide text-blue-600 dark:text-blue-400 hover:text-blue-700 dark:hover:text-blue-300"
                     >
-                      Mark all as read
+                      {t("markAllRead", "Mark all as read")}
                     </button>
                     <button
                       type="button"
@@ -556,16 +586,16 @@ export default function TopNav() {
                       }}
                       className="text-[10px] font-semibold uppercase tracking-wide text-rose-600 transition-colors hover:text-rose-700 disabled:cursor-not-allowed disabled:text-slate-300 dark:text-rose-400 dark:hover:text-rose-300 dark:disabled:text-slate-600"
                     >
-                      Clear read
+                      {t("clearRead", "Clear read")}
                     </button>
                   </div>
                 </div>
                 <div className="p-2 max-h-80 overflow-y-auto space-y-1.5">
                   {notificationsLoading && (
-                    <div className="px-3 py-2 text-xs text-slate-500 dark:text-slate-400">Loading notifications...</div>
+                    <div className="px-3 py-2 text-xs text-slate-500 dark:text-slate-400">{t("loadingNotifications", "Loading notifications...")}</div>
                   )}
                   {!notificationsLoading && notifications.length === 0 && (
-                    <div className="px-3 py-2 text-xs text-slate-500 dark:text-slate-400">No notifications yet.</div>
+                    <div className="px-3 py-2 text-xs text-slate-500 dark:text-slate-400">{t("noNotificationsYet", "No notifications yet.")}</div>
                   )}
                   {notifications.map((notification) => {
                     const Icon = notification.icon;
@@ -592,13 +622,13 @@ export default function TopNav() {
                           </span>
                           <span className="flex-1 min-w-0">
                             <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 block">
-                              {notification.title}
+                              {tr(notification.title)}
                             </span>
                             <span className="text-[11px] text-slate-500 dark:text-slate-400 mt-0.5 block">
-                              {notification.description}
+                              {tr(notification.description)}
                             </span>
                           </span>
-                          <span className="mt-0.5 text-[10px] text-slate-400 whitespace-nowrap">{notification.time}</span>
+                          <span className="mt-0.5 text-[10px] text-slate-400 whitespace-nowrap">{tr(notification.time)}</span>
                         </button>
 
                         {!notification.unread ? (
@@ -608,8 +638,8 @@ export default function TopNav() {
                               void handleNotificationDelete(notification.id);
                             }}
                             className="ml-2 mt-0.5 rounded-md p-1 text-slate-400 transition-colors hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-500/10 dark:hover:text-rose-400"
-                            title="Remove notification"
-                            aria-label={`Remove ${notification.title}`}
+                            title={tr("Remove notification")}
+                            aria-label={`${tr("Remove notification")}: ${tr(notification.title)}`}
                           >
                             <Trash2 className="h-3.5 w-3.5" />
                           </button>
@@ -637,7 +667,7 @@ export default function TopNav() {
               </div>
               <div className="hidden sm:block text-left">
                 <p className="text-xs font-semibold text-slate-700 dark:text-slate-200 leading-none">{displayName}</p>
-                <p className="text-[10px] text-slate-500 mt-1 leading-none uppercase tracking-wide">{displayRole}</p>
+                <p className="text-[10px] text-slate-500 mt-1 leading-none uppercase tracking-wide">{tr(displayRole)}</p>
               </div>
               <ChevronDown size={14} className="text-slate-500 hidden sm:block" />
             </button>
@@ -646,7 +676,7 @@ export default function TopNav() {
               <div className="absolute right-0 top-[calc(100%+10px)] w-[min(88vw,250px)] rounded-xl border border-slate-200 dark:border-[#2a2a3e] bg-white dark:bg-[#12121a] shadow-xl dark:shadow-black/40 z-50 p-2">
                 <div className="px-2 pt-2 pb-3 border-b border-slate-200 dark:border-[#2a2a3e]">
                   <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">{displayName}</p>
-                  <p className="text-[10px] text-slate-500 mt-1 uppercase tracking-wide">{displayRole} account</p>
+                  <p className="text-[10px] text-slate-500 mt-1 uppercase tracking-wide">{tr(displayRole)} {t("common.account.label", "account")}</p>
                 </div>
 
                 <button
@@ -658,7 +688,7 @@ export default function TopNav() {
                   className="mt-2 w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1a1a2e]"
                 >
                   <UserCircle className="w-4 h-4 text-slate-500" />
-                  My Profile
+                  {t("myProfile", "My Profile")}
                 </button>
 
                 <button
@@ -670,10 +700,45 @@ export default function TopNav() {
                   className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-[#1a1a2e]"
                 >
                   <Settings className="w-4 h-4 text-slate-500" />
-                  Account Settings
+                  {t("accountSettings", "Account Settings")}
                 </button>
                 <div className="mt-2 pt-2 border-t border-slate-200 dark:border-[#2a2a3e]">
-                  <p className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">Session</p>
+                  <p className="px-2.5 pb-2 text-[10px] font-semibold uppercase tracking-wider text-slate-500">
+                    {t("language", "Language")}
+                  </p>
+                  <div className="grid grid-cols-2 gap-2 px-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLanguage("en");
+                        setIsProfileOpen(false);
+                      }}
+                      className={`rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
+                        language === "en"
+                          ? "border-blue-500 bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300"
+                          : "border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-[#2a2a3e] dark:text-slate-300 dark:hover:bg-[#1a1a2e]"
+                      }`}
+                    >
+                      {t("english", "English")}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setLanguage("dari");
+                        setIsProfileOpen(false);
+                      }}
+                      className={`rounded-lg border px-3 py-2 text-xs font-medium transition-colors ${
+                        language === "dari"
+                          ? "border-blue-500 bg-blue-50 text-blue-700 dark:bg-blue-500/10 dark:text-blue-300"
+                          : "border-slate-200 text-slate-600 hover:bg-slate-100 dark:border-[#2a2a3e] dark:text-slate-300 dark:hover:bg-[#1a1a2e]"
+                      }`}
+                    >
+                      {t("dari", "Dari")}
+                    </button>
+                  </div>
+                </div>
+                <div className="mt-2 pt-2 border-t border-slate-200 dark:border-[#2a2a3e]">
+                  <p className="px-2.5 pb-1 text-[10px] font-semibold uppercase tracking-wider text-slate-500">{t("session", "Session")}</p>
                   <button
                     type="button"
                     onClick={() => {
@@ -684,7 +749,7 @@ export default function TopNav() {
                     className="w-full flex items-center gap-2 px-2.5 py-2 rounded-lg text-xs text-rose-600 dark:text-rose-400 hover:bg-rose-50 dark:hover:bg-rose-500/10"
                   >
                     <LogOut className="w-4 h-4" />
-                    Logout
+                    {t("logout", "Logout")}
                   </button>
                 </div>
               </div>

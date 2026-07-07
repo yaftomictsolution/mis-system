@@ -102,7 +102,7 @@ class MunicipalityWorkflowController extends Controller
             'payment_date' => ['nullable', 'date'],
             'payment_method' => ['nullable', 'in:cash,bank,transfer,cheque'],
             'receipt_no' => ['nullable', 'string', 'max:50'],
-            'account_id' => ['required', 'integer', 'min:1', 'exists:accounts,id'],
+            'account_id' => ['nullable', 'integer', 'min:1', 'exists:accounts,id'],
             'notes' => ['nullable', 'string'],
         ]);
 

@@ -62,6 +62,7 @@ import {
 } from "@/modules/purchase-requests/purchase-requests.repo";
 import { projectsListLocal, projectsPullToLocal } from "@/modules/projects/projects.repo";
 import type { RootState } from "@/store/store";
+import { useLanguage } from "../../context/LanguageContext";
 
 type PurchaseRequestSyncEntity =
   | "purchase_requests"
@@ -458,6 +459,7 @@ function statusBadge(status: string) {
 }
 
 export default function PurchaseRequestsPage() {
+  const { tr } = useLanguage();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -1241,7 +1243,7 @@ export default function PurchaseRequestsPage() {
               }}
               className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
             >
-              Sync Purchase Requests
+              {tr("Sync Purchase Requests")}
             </button>
             <button
               type="button"
@@ -1446,7 +1448,7 @@ export default function PurchaseRequestsPage() {
 
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-4">
             <FormField
-              label="Request Type"
+              label={tr("Request Type")}
               type="select"
               value={form.request_type}
               onChange={(value) =>
@@ -1535,16 +1537,20 @@ export default function PurchaseRequestsPage() {
           <div className="rounded-xl border border-slate-200 dark:border-[#2a2a3e]">
             <div className="flex items-center justify-between border-b border-slate-200 px-4 py-3 dark:border-[#2a2a3e]">
               <div>
-                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Purchase Items</h3>
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{tr("Purchase Items")}</h3>
                 <p className="text-xs text-slate-500">
                   {form.request_type === "asset"
-                    ? "Add reusable company assets that should be purchased into warehouse stock."
-                    : "Add consumable materials that must be purchased for the warehouse."}
+                    ? tr("Add reusable company assets that should be purchased into warehouse stock.")
+                    : tr("Add consumable materials that must be purchased for the warehouse.")}
                 </p>
               </div>
-              <button type="button" onClick={() => setForm((prev) => ({ ...prev, items: [...prev.items, createItem(prev.request_type)] }))} className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100">
-                Add Item
-              </button>
+             <button
+              type="button"
+              onClick={() => setForm((prev) => ({ ...prev, items: [...prev.items, createItem(prev.request_type)] }))}
+              className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100"
+            >
+              {tr("Add Item")}
+            </button>
             </div>
             <div className="space-y-4 p-4">
               {form.items.map((item, index) => (
@@ -1639,7 +1645,7 @@ export default function PurchaseRequestsPage() {
                     ) : null}
                     <FormField label="Quantity Requested" type="number" value={item.quantity_requested} onChange={(value) => setItemField(item.uuid, "quantity_requested", String(value))} required />
                     <FormField
-                      label="Estimated Unit Price (USD)"
+                      label={tr("Estimated Unit Price (USD)")}
                       type="number"
                       value={item.estimated_unit_price}
                       onChange={(value) => setItemField(item.uuid, "estimated_unit_price", String(value))}
@@ -1650,7 +1656,7 @@ export default function PurchaseRequestsPage() {
                     )}
                   </div>
                   <div className="mt-3 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700 dark:border-[#2a2a3e] dark:bg-[#0a0a0f] dark:text-slate-300">
-                    <span className="font-semibold">Estimated line total:</span>{" "}
+                    <span className="font-semibold">{tr("Estimated line total:")}</span>{" "}
                     {item.estimated_unit_price !== ""
                       ? money(lineTotal(Number(item.quantity_requested || 0), Number(item.estimated_unit_price || 0)))
                       : "-"}

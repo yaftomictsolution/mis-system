@@ -6,6 +6,7 @@ import {
   normalizeOfflinePolicy,
   type OfflinePolicy,
 } from "@/modules/offline-policy/offline-policy.repo";
+import { useLanguage } from "../../../app/context/LanguageContext";
 
 function formatPurgeValue(iso: string | null): string {
   if (!iso) return "Not set";
@@ -27,6 +28,7 @@ function formatPurgeHint(iso: string | null): string {
 }
 
 export default function UnsyncedPurgeMetric() {
+  const { tr } = useLanguage();
   const [policy, setPolicy] = useState<OfflinePolicy>(getCachedOfflinePolicy);
 
   useEffect(() => {
@@ -48,13 +50,13 @@ export default function UnsyncedPurgeMetric() {
   return (
     <div className={`flex min-h-[34px] flex-col justify-center ${isUnset ? "items-center" : "items-end"}`}>
       <span className={`text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 ${isUnset ? "text-center" : ""}`}>
-        Unsynced Purge
+        {tr("Unsynced Purge")}
       </span>
       <span className={`text-sm font-mono font-medium text-amber-600 dark:text-amber-400 ${isUnset ? "text-center" : ""}`}>
-        {value}
+        {tr(value)}
       </span>
       <span className={`mt-0.5 text-[10px] text-slate-500 dark:text-slate-400 ${isUnset ? "text-center" : ""}`}>
-        {hint}
+        {tr(hint)}
       </span>
     </div>
   );

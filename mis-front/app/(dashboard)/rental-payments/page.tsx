@@ -21,6 +21,7 @@ import {
 } from "@/modules/rentals/rentals.repo";
 import { useSelector } from "react-redux";
 import type { RootState } from "@/store/store";
+import { useLanguage } from "../../context/LanguageContext";
 
 const LOCAL_PAGE_SIZE = 500;
 const TABLE_PAGE_SIZE = 10;
@@ -98,6 +99,7 @@ const statusColor = (value: string | null | undefined): "amber" | "blue" | "emer
 };
 
 export default function RentalPaymentsPage() {
+  const { tr } = useLanguage();
   const permissions = useSelector((s: RootState) => s.auth.user?.permissions ?? []);
   const roles = useSelector((s: RootState) => s.auth.user?.roles ?? []);
   const isAdmin = hasAnyRole(roles, "Admin");
@@ -188,11 +190,11 @@ export default function RentalPaymentsPage() {
     const remaining = Number(payment.remaining_amount || 0);
     const status = normalizePaymentStatus(payment.status);
     if (remaining <= 0) {
-      notifyError("This bill is already fully settled.");
+      notifyError(tr("This bill is already fully settled."));
       return;
     }
     if (!isReadyForProcessingStatus(status)) {
-      notifyError("Admin approval is required before payment processing.");
+      notifyError(tr("Admin approval is required before payment processing."));
       return;
     }
     setProcessForm({
@@ -205,7 +207,7 @@ export default function RentalPaymentsPage() {
       notes: "",
       submitting: false,
     });
-  }, []);
+  }, [tr]);
 
   const closeProcessModal = useCallback(() => {
     setProcessForm(emptyProcessForm());
@@ -217,16 +219,16 @@ export default function RentalPaymentsPage() {
     const amount = Number(processForm.amount);
     const remaining = Number(processForm.payment.remaining_amount || 0);
     if (!Number.isFinite(amount) || amount <= 0) {
-      notifyError("Processing amount must be greater than 0.");
+      notifyError(tr("Processing amount must be greater than 0."));
       return;
     }
     if (amount > remaining) {
-      notifyError("Processed amount cannot be greater than bill remaining amount.");
+      notifyError(tr("Processed amount cannot be greater than bill remaining amount."));
       return;
     }
     const accountId = Number(processForm.account_id);
     if (!Number.isFinite(accountId) || accountId <= 0) {
-      notifyError("Payment account is required.");
+      notifyError(tr("Payment account is required."));
       return;
     }
 
@@ -246,7 +248,7 @@ export default function RentalPaymentsPage() {
     } finally {
       setProcessForm((prev) => ({ ...prev, submitting: false }));
     }
-  }, [closeProcessModal, processForm, refresh]);
+  }, [closeProcessModal, processForm, refresh, tr]);
 
   const approveRequest = useCallback(
     async (payment: RentalPaymentRow) => {
@@ -268,7 +270,7 @@ export default function RentalPaymentsPage() {
       if (!payment.uuid || actioningUuid === payment.uuid) return;
       if (typeof window !== "undefined") {
         const confirmed = window.confirm(
-          `Reject bill ${payment.bill_no || payment.uuid}? Finance will not be able to process it until a new bill is created.`
+          `${tr("Reject bill")} ${payment.bill_no || payment.uuid}? ${tr("Finance will not be able to process it until a new bill is created.")}`
         );
         if (!confirmed) return;
       }
@@ -281,22 +283,22 @@ export default function RentalPaymentsPage() {
         setActioningUuid((current) => (current === payment.uuid ? null : current));
       }
     },
-    [actioningUuid, refresh]
+    [actioningUuid, refresh, tr]
   );
 
   const printBill = useCallback((item: RentalPaymentRow) => {
     if (typeof window === "undefined") return;
     if (!item.uuid || !item.rental_uuid) {
-      notifyError("Unable to locate this rental bill for printing.");
+      notifyError(tr("Unable to locate this rental bill for printing."));
       return;
     }
 
     const url = `/print/rentals/${encodeURIComponent(item.rental_uuid)}/bill/${encodeURIComponent(item.uuid)}`;
     const popup = window.open(url, "_blank", "noopener,noreferrer");
     if (!popup) {
-      notifyError("Unable to open print window. Please allow popups and try again.");
+      notifyError(tr("Unable to open print window. Please allow popups and try again."));
     }
-  }, []);
+  }, [tr]);
 
   const columns = useMemo<Column<RentalPaymentRow>[]>(
     () => [
@@ -310,7 +312,7 @@ export default function RentalPaymentsPage() {
       {
         key: "status",
         label: "Status",
-        render: (item) => <Badge color={statusColor(item.status)}>{statusLabel(item.status)}</Badge>,
+        render: (item) => <Badge color={statusColor(item.status)}>{tr(statusLabel(item.status))}</Badge>,
       },
       {
         key: "workflow_action",
@@ -335,7 +337,7 @@ export default function RentalPaymentsPage() {
                 onClick={() => printBill(item)}
                 className="rounded-md bg-slate-700 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-slate-800"
               >
-                Print Bill
+                {tr("Print Bill")}
               </button>
               {canApprove ? (
                 <button
@@ -346,7 +348,7 @@ export default function RentalPaymentsPage() {
                   }}
                   className="rounded-md bg-blue-600 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  Approve
+                  {tr("Approve")}
                 </button>
               ) : null}
               {canReject ? (
@@ -358,7 +360,7 @@ export default function RentalPaymentsPage() {
                   }}
                   className="rounded-md bg-rose-600 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-rose-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  Reject
+                  {tr("Reject")}
                 </button>
               ) : null}
               {canProcess ? (
@@ -368,7 +370,7 @@ export default function RentalPaymentsPage() {
                   onClick={() => openProcess(item)}
                   className="rounded-md bg-emerald-600 px-2.5 py-1 text-xs font-medium text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-50"
                 >
-                  Process Payment
+                  {tr("Process Payment")}
                 </button>
               ) : null}
             </div>
@@ -386,6 +388,7 @@ export default function RentalPaymentsPage() {
       processForm.payment?.uuid,
       processForm.submitting,
       rejectRequest,
+      tr,
     ]
   );
 
@@ -393,60 +396,60 @@ export default function RentalPaymentsPage() {
     (item: RentalPaymentRow) => (
       <div className="grid gap-3 text-sm text-slate-700 dark:text-slate-300 md:grid-cols-3">
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Phone</div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{tr("Phone")}</div>
           <div>{item.tenant_phone || "-"}</div>
         </div>
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Apartment</div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{tr("Apartment")}</div>
           <div>{item.apartment_code || "-"}</div>
         </div>
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Due Date</div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{tr("Due Date")}</div>
           <div>{toDateLabel(item.due_date)}</div>
         </div>
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Generated</div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{tr("Generated")}</div>
           <div>{toDateLabel(item.bill_generated_at)}</div>
         </div>
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Processed Date</div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{tr("Processed Date")}</div>
           <div>{toDateLabel(item.paid_date)}</div>
         </div>
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Workflow Status</div>
-          <div>{statusLabel(item.status)}</div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{tr("Workflow Status")}</div>
+          <div>{tr(statusLabel(item.status))}</div>
         </div>
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Payment Type</div>
-          <div>{item.payment_type || "-"}</div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{tr("Payment Type")}</div>
+          <div>{item.payment_type ? tr(String(item.payment_type).replaceAll("_", " ")) : "-"}</div>
         </div>
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Processed By</div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{tr("Processed By")}</div>
           <div>{item.approved_by_name || "-"}</div>
         </div>
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Processed At</div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{tr("Processed At")}</div>
           <div>{toDateLabel(item.approved_at)}</div>
         </div>
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Amount Due</div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{tr("Amount Due")}</div>
           <div>{money(item.amount_due)}</div>
         </div>
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Paid</div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{tr("Paid")}</div>
           <div>{money(item.amount_paid)}</div>
         </div>
         <div>
-          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Remaining</div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{tr("Remaining")}</div>
           <div>{money(item.remaining_amount)}</div>
         </div>
         <div className="md:col-span-3">
-          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">Notes</div>
+          <div className="text-xs font-semibold uppercase tracking-wide text-slate-500">{tr("Notes")}</div>
           <div>{item.notes || "-"}</div>
         </div>
       </div>
     ),
-    []
+    [tr]
   );
 
   return (
@@ -462,11 +465,11 @@ export default function RentalPaymentsPage() {
 
         <div className="mt-4 grid grid-cols-1 gap-3 md:grid-cols-2">
           <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-[#2a2a3e] dark:bg-[#161625]">
-            <div className="text-sm text-slate-500">Total Paid</div>
+            <div className="text-sm text-slate-500">{tr("Total Paid")}</div>
             <div className="mt-1 text-xl font-semibold text-emerald-700 dark:text-emerald-400">{money(totalPaid)}</div>
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-[#2a2a3e] dark:bg-[#161625]">
-            <div className="text-sm text-slate-500">Total Remaining</div>
+            <div className="text-sm text-slate-500">{tr("Total Remaining")}</div>
             <div className="mt-1 text-xl font-semibold text-amber-700 dark:text-amber-400">{money(totalRemaining)}</div>
           </div>
         </div>
@@ -546,7 +549,7 @@ export default function RentalPaymentsPage() {
               onClick={closeProcessModal}
               className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
             >
-              Cancel
+              {tr("Cancel")}
             </button>
             <button
               type="button"
@@ -556,7 +559,7 @@ export default function RentalPaymentsPage() {
               }}
               className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {processForm.submitting ? "Processing..." : "Process Payment"}
+              {processForm.submitting ? tr("Processing...") : tr("Process Payment")}
             </button>
           </div>
         </div>

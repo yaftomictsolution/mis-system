@@ -4,8 +4,16 @@ import { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import CustomerForm from "@/components/customers/CustomerForm";
+import { CustomerAttachmentsSection } from "@/components/customers/CustomerAttachmentsSection";
 import type { CustomerRow } from "@/db/localDB";
 import { customerDelete, customerGetLocal, customerUpdate, customersPullToLocal } from "@/modules/customers/customers.repo";
+
+function normalizeCustomerStatus(value: string | null | undefined): "Active" | "VIP" | "Inactive" {
+  const status = String(value ?? "").trim().toLowerCase();
+  if (status === "vip") return "VIP";
+  if (status === "inactive") return "Inactive";
+  return "Active";
+}
 
 function readUuidFromHash(): string {
   if (typeof window === "undefined") return "";
@@ -114,6 +122,7 @@ export default function CustomerDetailsOfflineCapablePage() {
           phone_secondary: item.phone1 ?? "",
           email: item.email ?? "",
           address: item.address ?? "",
+          status: normalizeCustomerStatus(item.status),
           current_area: item.current_area ?? "",
           current_district: item.current_district ?? "",
           current_province: item.current_province ?? "",
@@ -135,6 +144,7 @@ export default function CustomerDetailsOfflineCapablePage() {
           representative_original_province: item.representative_original_province ?? "",
         }}
         submitLabel="Update"
+        showPhotoFields={false}
         onSubmit={async (values) => {
           const updated = await customerUpdate(uuid, {
             name: values.first_name,
@@ -145,6 +155,7 @@ export default function CustomerDetailsOfflineCapablePage() {
             phone: values.phone_primary,
             phone1: values.phone_secondary,
             email: values.email,
+            status: values.status,
             address: values.address,
             current_area: values.current_area,
             current_district: values.current_district,
@@ -170,6 +181,15 @@ export default function CustomerDetailsOfflineCapablePage() {
             attachment: values.attachment_file,
           });
           setItem(updated);
+        }}
+      />
+
+      <CustomerAttachmentsSection
+        customerId={item.id}
+        customerUuid={item.uuid}
+        onDocumentsChanged={async () => {
+          const refreshed = await customerGetLocal(uuid);
+          setItem(refreshed ?? null);
         }}
       />
     </div>

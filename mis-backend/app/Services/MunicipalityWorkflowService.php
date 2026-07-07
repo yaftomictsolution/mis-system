@@ -14,7 +14,6 @@ class MunicipalityWorkflowService
 {
     public function __construct(
         private readonly ApartmentSaleFinancialService $financials,
-        private readonly AccountLedgerService $accountLedgerService,
     )
     {
     }
@@ -80,8 +79,10 @@ class MunicipalityWorkflowService
             }
 
             $accountId = (int) ($input['account_id'] ?? 0);
+            $receiptUuid = trim((string) ($input['uuid'] ?? ''));
+
             $receipt = MunicipalityReceipt::query()->create([
-                'uuid' => (string) Str::uuid(),
+                'uuid' => $receiptUuid !== '' ? $receiptUuid : (string) Str::uuid(),
                 'apartment_sale_id' => $freshSale->id,
                 'receipt_no' => mb_substr($receiptNo, 0, 50),
                 'payment_date' => (string) ($input['payment_date'] ?? now()->toDateString()),
@@ -91,38 +92,6 @@ class MunicipalityWorkflowService
                 'received_by' => $receivedBy,
                 'account_id' => $accountId > 0 ? $accountId : null,
             ]);
-
-            if ($accountId > 0) {
-                $posting = $this->accountLedgerService->postModuleTransaction(
-                    accountId: $accountId,
-                    sourceAmount: $amount,
-                    sourceCurrency: 'USD',
-                    direction: 'out',
-                    module: 'sales',
-                    referenceType: 'municipality_receipt',
-                    referenceUuid: $receipt->uuid,
-                    description: sprintf(
-                        'Municipality payment for sale %s',
-                        trim((string) ($freshSale->sale_id ?: $freshSale->uuid))
-                    ),
-                    paymentMethod: $receipt->payment_method,
-                    transactionDate: $receipt->payment_date,
-                    actorId: $receivedBy,
-                    metadata: [
-                        'apartment_sale_id' => $freshSale->id,
-                        'apartment_sale_uuid' => $freshSale->uuid,
-                        'sale_id' => $freshSale->sale_id,
-                        'municipality_receipt_id' => $receipt->id,
-                        'municipality_receipt_uuid' => $receipt->uuid,
-                    ]
-                );
-
-                $receipt->account_transaction_id = $posting['transaction']->id;
-                $receipt->payment_currency_code = $posting['account_currency'];
-                $receipt->exchange_rate_snapshot = $posting['exchange_rate_snapshot'];
-                $receipt->account_amount = $posting['account_amount'];
-                $receipt->saveQuietly();
-            }
 
             $updatedFinancial = $this->financials->recalculateForSale($freshSale->fresh(), [
                 'delivered_to_municipality' => $this->toMoney($financial->delivered_to_municipality) + $amount,

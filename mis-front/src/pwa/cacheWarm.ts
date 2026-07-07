@@ -42,14 +42,26 @@ export async function listDynamicCacheRoutes(permissions: string[] = []): Promis
     }
   }
 
-  if (hasAnyPermission(permissions, ["sales.create", "sales.approve"])) {
+  if (hasAnyPermission(permissions, "apartments.view")) {
+    const apartments = await db.apartments.toArray();
+    for (const apartment of apartments) {
+      const uuid = String(apartment.uuid ?? "").trim();
+      if (!uuid) continue;
+      const apartmentLabel = String(apartment.apartment_code ?? "").trim() || `Apartment ${String(apartment.unit_number ?? "").trim() || uuid.slice(0, 8)}`;
+      routeMap.set(`/apartments/${uuid}`, `${apartmentLabel} Profile`);
+    }
+  }
+
+  if (hasAnyPermission(permissions, ["sales.create", "sales.approve", "installments.pay", "accounts.view"])) {
     const sales = await db.apartment_sales.toArray();
     for (const sale of sales) {
       const uuid = String(sale.uuid ?? "").trim();
       const saleId = String(sale.sale_id ?? "").trim() || uuid.slice(0, 8).toUpperCase();
       if (!uuid) continue;
-      routeMap.set(`/apartment-sales/${uuid}/financial`, `${saleId} Financial`);
-      routeMap.set(`/apartment-sales/${uuid}/history`, `${saleId} History`);
+      routeMap.set(`/apartment-sale-financial?uuid=${encodeURIComponent(uuid)}`, `${saleId} Financial`);
+      if (hasAnyPermission(permissions, ["sales.create", "sales.approve"])) {
+        routeMap.set(`/apartment-sales/${uuid}/history`, `${saleId} History`);
+      }
     }
   }
 

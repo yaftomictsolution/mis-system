@@ -3,6 +3,7 @@
 import { motion, AnimatePresence } from 'framer-motion'
 import { X } from 'lucide-react'
 import type { ReactNode } from 'react'
+import { useLanguage } from "../../../app/context/LanguageContext";
 
 const sizeClasses: Record<string, string> = {
   sm: 'max-w-md',
@@ -20,6 +21,8 @@ interface ModalProps {
 }
 
 export function Modal({ isOpen, onClose, title, children, size = 'md' }: ModalProps) {
+  const { t, tr } = useLanguage()
+
   return (
     <AnimatePresence>
       {isOpen && (
@@ -27,7 +30,7 @@ export function Modal({ isOpen, onClose, title, children, size = 'md' }: ModalPr
           initial={{ opacity: 0 }}
           animate={{ opacity: 1 }}
           exit={{ opacity: 0 }}
-          className="fixed inset-0 bg-black/50 backdrop-blur-sm z-[100] flex items-center justify-center p-4 sm:p-6"
+          className="theme-modal-overlay fixed inset-0 bg-black/50 backdrop-blur-sm z-[100] flex items-center justify-center p-4 sm:p-6"
           onClick={onClose}
         >
           <motion.div
@@ -36,13 +39,15 @@ export function Modal({ isOpen, onClose, title, children, size = 'md' }: ModalPr
             exit={{ opacity: 0, scale: 0.95, y: 20 }}
             transition={{ type: 'spring', damping: 25, stiffness: 300 }}
             onClick={(e) => e.stopPropagation()}
-            className={`w-full ${sizeClasses[size]} bg-white dark:bg-[#12121a] rounded-xl shadow-2xl border border-slate-200 dark:border-[#2a2a3e] overflow-hidden max-h-[85vh] flex flex-col`}
+            className={`theme-modal-shell w-full ${sizeClasses[size]} bg-white dark:bg-[#12121a] rounded-2xl shadow-2xl border border-slate-200 dark:border-[#2a2a3e] overflow-hidden max-h-[85vh] flex flex-col`}
           >
-            <div className="flex items-center justify-between p-4 sm:p-6 border-b border-slate-200 dark:border-[#2a2a3e] flex-shrink-0">
-              <h2 className="text-lg sm:text-xl font-semibold text-slate-900 dark:text-white">{title}</h2>
+            <div className="theme-modal-header flex items-center justify-between p-4 sm:p-6 border-b border-slate-200 dark:border-[#2a2a3e] flex-shrink-0">
+              <h2 className="text-lg sm:text-xl font-semibold text-slate-900 dark:text-white">{tr(title)}</h2>
               <button
                 type="button"
                 onClick={onClose}
+                aria-label={t("common.modal.closeDialog", "Close dialog")}
+                title={t("common.actions.close", "Close")}
                 className="p-2 text-slate-500 hover:text-slate-700 dark:text-slate-400 dark:hover:text-white rounded-lg hover:bg-slate-100 dark:hover:bg-[#1a1a2e] transition-colors"
               >
                 <X size={20} />

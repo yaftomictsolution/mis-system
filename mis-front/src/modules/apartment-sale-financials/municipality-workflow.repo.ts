@@ -1,8 +1,17 @@
 ﻿import { db, type ApartmentSaleFinancialRow } from "@/db/localDB";
 import { accountTransactionsPullToLocal, accountsPullToLocal } from "@/modules/accounts/accounts.repo";
 import { api } from "@/lib/api";
+import { enqueueSync } from "@/sync/queue";
+import {
+  apartmentSaleFinancialGetLocal,
+  apartmentSaleFinancialUpdateLocal,
+} from "@/modules/apartment-sale-financials/apartment-sale-financials.repo";
+import { apartmentSaleGetLocal } from "@/modules/apartment-sales/apartment-sales.repo";
 
 type Obj = Record<string, unknown>;
+const RECEIPT_CACHE_PREFIX = "municipality_receipts:";
+const isOnline = () => typeof navigator !== "undefined" && navigator.onLine;
+const nowIso = () => new Date().toISOString();
 
 export type MunicipalityLetter = {
   uuid: string;
@@ -59,6 +68,14 @@ function getApiErrorMessage(error: unknown): string {
   }
 
   return "Request failed.";
+}
+
+function getApiStatus(error: unknown): number | undefined {
+  return (error as { response?: { status?: number } }).response?.status;
+}
+
+function receiptCacheKey(saleUuid: string): string {
+  return `${RECEIPT_CACHE_PREFIX}${saleUuid}`;
 }
 
 function sanitizeLetter(input: unknown): MunicipalityLetter {
@@ -119,20 +136,164 @@ function sanitizeFinancial(input: unknown): ApartmentSaleFinancialRow | null {
   };
 }
 
+async function getCachedReceipts(saleUuid: string): Promise<MunicipalityReceipt[]> {
+  const row = await db.api_cache.get(receiptCacheKey(saleUuid));
+  const list = Array.isArray(row?.data) ? row.data : [];
+  return list.map(sanitizeReceipt).filter((receipt) => receipt.uuid);
+}
+
+async function putCachedReceipts(saleUuid: string, receipts: MunicipalityReceipt[]): Promise<void> {
+  await db.api_cache.put({
+    key: receiptCacheKey(saleUuid),
+    data: receipts,
+    updated_at: Date.now(),
+    ttl_seconds: 365 * 24 * 60 * 60,
+  });
+}
+
+function mergeReceipts(remote: MunicipalityReceipt[], local: MunicipalityReceipt[]): MunicipalityReceipt[] {
+  const byUuid = new Map<string, MunicipalityReceipt>();
+  for (const receipt of [...remote, ...local]) {
+    if (!receipt.uuid) continue;
+    byUuid.set(receipt.uuid, { ...byUuid.get(receipt.uuid), ...receipt });
+  }
+
+  return [...byUuid.values()].sort((a, b) => {
+    const aTs = Date.parse(a.payment_date || a.created_at || "");
+    const bTs = Date.parse(b.payment_date || b.created_at || "");
+    return (Number.isFinite(bTs) ? bTs : 0) - (Number.isFinite(aTs) ? aTs : 0);
+  });
+}
+
+async function buildLocalLetter(saleUuid: string): Promise<MunicipalityLetter> {
+  const [sale, financial] = await Promise.all([
+    apartmentSaleGetLocal(saleUuid),
+    apartmentSaleFinancialGetLocal(saleUuid),
+  ]);
+  const saleLabel = sale?.sale_id || sale?.uuid || saleUuid;
+  const municipalityShare = toMoney(financial?.municipality_share_15 ?? 0);
+  const remaining = toMoney(financial?.remaining_municipality ?? municipalityShare);
+  const delivered = toMoney(financial?.delivered_to_municipality ?? 0);
+  const letterNo = `MUN-${String(saleLabel).slice(0, 40)}`;
+  const printableHtml = `<!doctype html><html><head><meta charset="utf-8"><title>Municipality Payment Letter</title></head><body><h1>Municipality Share Payment Letter</h1><p>Letter No: ${letterNo}</p><table border="1" cellspacing="0" cellpadding="8"><tbody><tr><th>Sale</th><td>${saleLabel}</td></tr><tr><th>Municipality Share (15%)</th><td>$${municipalityShare.toFixed(2)}</td></tr><tr><th>Delivered</th><td>$${delivered.toFixed(2)}</td></tr><tr><th>Remaining</th><td>$${remaining.toFixed(2)}</td></tr></tbody></table></body></html>`;
+
+  return {
+    uuid: `local-${saleUuid}`,
+    letter_no: letterNo,
+    issued_at: nowIso(),
+    apartment_sale_id: sale?.id ?? 0,
+    sale_uuid: saleUuid,
+    municipality_share_amount: municipalityShare,
+    remaining_municipality: remaining,
+    printable_html: printableHtml,
+  };
+}
+
+async function municipalityReceiptCreateLocal(
+  saleUuid: string,
+  input: MunicipalityReceiptInput
+): Promise<{ receipt: MunicipalityReceipt; financial: ApartmentSaleFinancialRow | null; letter: MunicipalityLetter | null; apartmentStatus: string | null }> {
+  const normalizedSaleUuid = saleUuid.trim();
+  const sale = await apartmentSaleGetLocal(normalizedSaleUuid);
+  if (!sale) throw new Error("Apartment sale not found locally.");
+
+  const saleStatus = String(sale.status ?? "").trim().toLowerCase();
+  if (saleStatus === "pending") {
+    throw new Error("Admin approval is required before municipality workflow can continue.");
+  }
+  if (saleStatus === "cancelled" || saleStatus === "terminated" || saleStatus === "defaulted") {
+    throw new Error("Cancelled/terminated/defaulted sales cannot continue financial workflow.");
+  }
+
+  const currentFinancial =
+    (await apartmentSaleFinancialGetLocal(normalizedSaleUuid)) ??
+    (await apartmentSaleFinancialUpdateLocal(normalizedSaleUuid, {}, { queue: false }));
+  const remaining = toMoney(currentFinancial.remaining_municipality);
+  const amount = toMoney(input.amount);
+  if (amount <= 0) throw new Error("Amount must be greater than 0.");
+  if (remaining <= 0) throw new Error("Municipality share is already settled for this sale.");
+  if (amount > remaining) throw new Error("Amount cannot exceed remaining municipality share.");
+
+  const receiptUuid = crypto.randomUUID();
+  const receipt = sanitizeReceipt({
+    uuid: receiptUuid,
+    apartment_sale_id: sale.id ?? 0,
+    receipt_no: input.receipt_no?.trim() || `MRC-OFF-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${receiptUuid.slice(0, 6)}`,
+    payment_date: input.payment_date || new Date().toISOString().slice(0, 10),
+    amount,
+    payment_method: input.payment_method || "cash",
+    account_id: input.account_id,
+    notes: input.notes ?? null,
+    created_at: nowIso(),
+    updated_at: nowIso(),
+  });
+
+  const cached = await getCachedReceipts(normalizedSaleUuid);
+  await putCachedReceipts(normalizedSaleUuid, mergeReceipts([receipt], cached));
+
+  const financial = await apartmentSaleFinancialUpdateLocal(
+    normalizedSaleUuid,
+    {
+      delivered_to_municipality: toMoney(currentFinancial.delivered_to_municipality) + amount,
+    },
+    { queue: false }
+  );
+  const letter = await buildLocalLetter(normalizedSaleUuid);
+
+  await enqueueSync({
+    entity: "municipality_receipts",
+    uuid: receipt.uuid,
+    localKey: receipt.uuid,
+    action: "create",
+    payload: {
+      uuid: receipt.uuid,
+      sale_uuid: normalizedSaleUuid,
+      apartment_sale_id: sale.id && sale.id > 0 ? sale.id : undefined,
+      amount: receipt.amount,
+      payment_date: receipt.payment_date,
+      payment_method: receipt.payment_method,
+      receipt_no: receipt.receipt_no,
+      account_id: receipt.account_id,
+      notes: receipt.notes,
+    },
+  });
+
+  return {
+    receipt,
+    financial,
+    letter,
+    apartmentStatus: null,
+  };
+}
+
 export async function municipalityLetterGet(saleUuid: string): Promise<MunicipalityLetter> {
+  if (!isOnline()) {
+    return buildLocalLetter(saleUuid);
+  }
+
   try {
     const res = await api.get(`/api/apartment-sales/${saleUuid}/municipality-letter`);
     return sanitizeLetter(asObj(res.data).data);
   } catch (error) {
+    if (getApiStatus(error) === undefined) {
+      return buildLocalLetter(saleUuid);
+    }
     throw new Error(getApiErrorMessage(error));
   }
 }
 
 export async function municipalityLetterGenerate(saleUuid: string): Promise<MunicipalityLetter> {
+  if (!isOnline()) {
+    return buildLocalLetter(saleUuid);
+  }
+
   try {
     const res = await api.post(`/api/apartment-sales/${saleUuid}/municipality-letter`);
     return sanitizeLetter(asObj(res.data).data);
   } catch (error) {
+    if (getApiStatus(error) === undefined) {
+      return buildLocalLetter(saleUuid);
+    }
     throw new Error(getApiErrorMessage(error));
   }
 }
@@ -143,6 +304,11 @@ export async function municipalityReceiptList(
 ): Promise<MunicipalityReceipt[]> {
   const page = Math.max(1, params.page ?? 1);
   const perPage = Math.min(100, Math.max(1, params.perPage ?? 100));
+  const cached = await getCachedReceipts(saleUuid);
+
+  if (!isOnline()) {
+    return cached;
+  }
 
   try {
     const res = await api.get(`/api/apartment-sales/${saleUuid}/municipality-receipts`, {
@@ -151,8 +317,15 @@ export async function municipalityReceiptList(
 
     const data = asObj(res.data);
     const rows = Array.isArray(data.data) ? data.data : [];
-    return rows.map(sanitizeReceipt);
+    const remote = rows.map(sanitizeReceipt);
+    const merged = mergeReceipts(remote, cached);
+    const pendingOnly = cached.filter((item) => !remote.some((receipt) => receipt.uuid === item.uuid));
+    await putCachedReceipts(saleUuid, pendingOnly);
+    return merged;
   } catch (error) {
+    if (getApiStatus(error) === undefined) {
+      return cached;
+    }
     throw new Error(getApiErrorMessage(error));
   }
 }
@@ -161,6 +334,10 @@ export async function municipalityReceiptCreate(
   saleUuid: string,
   input: MunicipalityReceiptInput
 ): Promise<{ receipt: MunicipalityReceipt; financial: ApartmentSaleFinancialRow | null; letter: MunicipalityLetter | null; apartmentStatus: string | null }> {
+  if (!isOnline()) {
+    return municipalityReceiptCreateLocal(saleUuid, input);
+  }
+
   try {
     const res = await api.post(`/api/apartment-sales/${saleUuid}/municipality-receipts`, input);
     await Promise.all([accountsPullToLocal(), accountTransactionsPullToLocal()]);
@@ -189,6 +366,9 @@ export async function municipalityReceiptCreate(
       apartmentStatus: source.apartment_status ? String(source.apartment_status) : null,
     };
   } catch (error) {
+    if (getApiStatus(error) === undefined) {
+      return municipalityReceiptCreateLocal(saleUuid, input);
+    }
     throw new Error(getApiErrorMessage(error));
   }
 }

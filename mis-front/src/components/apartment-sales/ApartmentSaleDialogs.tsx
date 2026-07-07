@@ -3,6 +3,7 @@
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { Modal } from "@/components/ui/modal";
 import type { ApartmentSaleRow } from "@/db/localDB";
+import { useLanguage } from "../../../app/context/LanguageContext";
 
 export type ApartmentSaleTerminateFormState = {
   reason: string;
@@ -79,6 +80,7 @@ export function ApartmentSaleDialogs({
   onCloseIssueDeed,
   onConfirmIssueDeed,
 }: ApartmentSaleDialogsProps) {
+  const { tr } = useLanguage();
   return (
     <>
       <ConfirmDialog
@@ -111,11 +113,11 @@ export function ApartmentSaleDialogs({
       <Modal isOpen={Boolean(pendingHandover)} onClose={onCloseHandover} title="Handover Apartment Key" size="sm">
         <div className="space-y-4">
           <p className="text-sm text-slate-600 dark:text-slate-300">
-            Confirm key handover for sale{" "}
+            {tr("Confirm key handover for sale")}{" "}
             <span className="font-semibold text-slate-900 dark:text-white">
               {pendingHandover?.sale_id || pendingHandover?.uuid || "-"}
             </span>
-            . This marks possession as started and apartment status as handed over.
+            . {tr("This marks possession as started and apartment status as handed over.")}
           </p>
           {handoverError && <p className="text-sm text-red-600">{handoverError}</p>}
           <div className="flex gap-3">
@@ -125,7 +127,7 @@ export function ApartmentSaleDialogs({
               onClick={onCloseHandover}
               className="flex-1 rounded-lg bg-slate-100 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              Cancel
+              {tr("Cancel")}
             </button>
             <button
               type="button"
@@ -133,7 +135,7 @@ export function ApartmentSaleDialogs({
               onClick={onConfirmHandover}
               className="flex-1 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {handoverSubmitting ? "Processing..." : "Confirm Handover"}
+              {handoverSubmitting ? tr("Processing...") : tr("Confirm Handover")}
             </button>
           </div>
         </div>
@@ -142,30 +144,30 @@ export function ApartmentSaleDialogs({
       <Modal isOpen={Boolean(pendingTerminate)} onClose={onCloseTerminate} title="Terminate / Default Sale" size="md">
         <div className="space-y-4">
           <div>
-            <label className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">Termination Reason *</label>
+            <label className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">{tr("Termination Reason")} *</label>
             <textarea
               value={terminateForm.reason}
               onChange={(event) => onTerminateFormChange({ ...terminateForm, reason: event.target.value })}
               rows={3}
               className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/40 dark:border-slate-700 dark:bg-[#0f111a] dark:text-slate-100"
-              placeholder="Reason for default/termination"
+              placeholder={tr("Reason for default/termination")}
             />
           </div>
 
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <div>
-              <label className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">Status</label>
+              <label className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">{tr("Status")}</label>
               <select
                 value={terminateForm.status}
                 onChange={(event) => onTerminateStatusChange(event.target.value as "terminated" | "defaulted")}
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/40 dark:border-slate-700 dark:bg-[#0f111a] dark:text-slate-100"
               >
-                <option value="terminated">Terminated</option>
-                <option value="defaulted">Defaulted</option>
+                <option value="terminated">{tr("Terminated")}</option>
+                <option value="defaulted">{tr("Defaulted")}</option>
               </select>
             </div>
             <div>
-              <label className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">Vacated Date</label>
+              <label className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">{tr("Vacated Date")}</label>
               <input
                 type="date"
                 value={terminateForm.vacated_at}
@@ -176,7 +178,7 @@ export function ApartmentSaleDialogs({
           </div>
 
           <div>
-            <label className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">Termination Charge (USD)</label>
+            <label className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">{tr("Termination Charge (USD)")}</label>
             <input
               type="number"
               value={terminateForm.termination_charge}
@@ -184,9 +186,9 @@ export function ApartmentSaleDialogs({
               className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 focus:outline-none focus:ring-2 focus:ring-blue-500/40 dark:border-slate-700 dark:bg-[#0f111a] dark:text-slate-100"
             />
             <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-              {`Paid total: ${terminatePaidTotal.toFixed(2)} USD | Suggested: ${terminateSuggestedCharge.toFixed(2)} USD`}
+              {`${tr("Paid total")}: ${terminatePaidTotal.toFixed(2)} USD | ${tr("Suggested")}: ${terminateSuggestedCharge.toFixed(2)} USD`}
               {terminateForm.status === "defaulted"
-                ? ` | Minimum for defaulted: ${terminateDefaultedMinCharge.toFixed(2)} USD`
+                ? ` | ${tr("Minimum for defaulted")}: ${terminateDefaultedMinCharge.toFixed(2)} USD`
                 : ""}
             </p>
           </div>
@@ -200,7 +202,7 @@ export function ApartmentSaleDialogs({
               onClick={onCloseTerminate}
               className="flex-1 rounded-lg bg-slate-100 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              Cancel
+              {tr("Cancel")}
             </button>
             <button
               type="button"
@@ -208,7 +210,7 @@ export function ApartmentSaleDialogs({
               onClick={onConfirmTerminate}
               className="flex-1 rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {terminateSubmitting ? "Processing..." : "Confirm Termination"}
+              {terminateSubmitting ? tr("Processing...") : tr("Confirm Termination")}
             </button>
           </div>
         </div>
@@ -217,11 +219,11 @@ export function ApartmentSaleDialogs({
       <Modal isOpen={Boolean(pendingIssueDeed)} onClose={onCloseIssueDeed} title="Issue Ownership Deed" size="sm">
         <div className="space-y-4">
           <p className="text-sm text-slate-600 dark:text-slate-300">
-            Issue ownership deed for sale{" "}
+            {tr("Issue ownership deed for sale")}{" "}
             <span className="font-semibold text-slate-900 dark:text-white">
               {pendingIssueDeed?.sale_id || pendingIssueDeed?.uuid || "-"}
             </span>
-            . The system will verify installment completion and municipality settlement before issuing.
+            . {tr("The system will verify installment completion and municipality settlement before issuing.")}
           </p>
           {deedIssueError && <p className="text-sm text-red-600">{deedIssueError}</p>}
           <div className="flex gap-3">
@@ -231,7 +233,7 @@ export function ApartmentSaleDialogs({
               onClick={onCloseIssueDeed}
               className="flex-1 rounded-lg bg-slate-100 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              Cancel
+              {tr("Cancel")}
             </button>
             <button
               type="button"
@@ -239,7 +241,7 @@ export function ApartmentSaleDialogs({
               onClick={onConfirmIssueDeed}
               className="flex-1 rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {deedIssuing ? "Issuing..." : "Issue Deed"}
+              {deedIssuing ? tr("Issuing...") : tr("Issue Deed")}
             </button>
           </div>
         </div>

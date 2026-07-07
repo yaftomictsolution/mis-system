@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
@@ -49,6 +48,7 @@ import {
   type VendorInput,
   type WarehouseInput,
 } from "@/modules/inventories/inventories.repo";
+import { useLanguage } from "../../context/LanguageContext";
 
 type InventoryTab = "materials" | "assets" | "warehouses" | "vendors";
 type InventorySyncEntity = "vendors" | "warehouses" | "materials" | "company_assets";
@@ -253,6 +253,7 @@ function assetBadge(status: string) {
 }
 
 export default function InventoriesPage() {
+  const { tr } = useLanguage();
   const [tab, setTab] = useState<InventoryTab>("materials");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -330,7 +331,7 @@ export default function InventoriesPage() {
         await loadLocal();
 
         if (showFailureToast && pullFailed && vendors.length === 0 && warehouses.length === 0 && materials.length === 0 && assets.length === 0) {
-          notifyError("Unable to refresh inventory data from server. Using local data only.");
+          notifyError(tr("Unable to refresh inventory data from server. Using local data only."));
         }
       } finally {
         if (showLoader) {
@@ -338,7 +339,7 @@ export default function InventoriesPage() {
         }
       }
     },
-    [assets.length, loadLocal, materials.length, vendors.length, warehouses.length]
+    [assets.length, loadLocal, materials.length, vendors.length, warehouses.length, tr]
   );
 
   useEffect(() => {
@@ -525,11 +526,11 @@ export default function InventoriesPage() {
       closeVendorForm();
       await loadLocal();
     } catch (error: unknown) {
-      setVendorFormError(error instanceof Error ? error.message : "Unable to save vendor.");
+      setVendorFormError(error instanceof Error ? tr(error.message) : tr("Unable to save vendor."));
     } finally {
       setSaving(false);
     }
-  }, [closeVendorForm, editingVendor?.uuid, loadLocal, saving, vendorForm]);
+  }, [closeVendorForm, editingVendor?.uuid, loadLocal, saving, vendorForm, tr]);
 
   const submitWarehouse = useCallback(async () => {
     if (saving) return;
@@ -551,11 +552,11 @@ export default function InventoriesPage() {
       closeWarehouseForm();
       await loadLocal();
     } catch (error: unknown) {
-      setWarehouseFormError(error instanceof Error ? error.message : "Unable to save warehouse.");
+      setWarehouseFormError(error instanceof Error ? tr(error.message) : tr("Unable to save warehouse."));
     } finally {
       setSaving(false);
     }
-  }, [closeWarehouseForm, editingWarehouse?.uuid, loadLocal, saving, warehouseForm]);
+  }, [closeWarehouseForm, editingWarehouse?.uuid, loadLocal, saving, warehouseForm, tr]);
 
   const submitMaterial = useCallback(async () => {
     if (saving) return;
@@ -587,11 +588,11 @@ export default function InventoriesPage() {
       closeMaterialForm();
       await loadLocal();
     } catch (error: unknown) {
-      setMaterialFormError(error instanceof Error ? error.message : "Unable to save material.");
+      setMaterialFormError(error instanceof Error ? tr(error.message) : tr("Unable to save material."));
     } finally {
       setSaving(false);
     }
-  }, [closeMaterialForm, editingMaterial?.uuid, loadLocal, materialForm, saving]);
+  }, [closeMaterialForm, editingMaterial?.uuid, loadLocal, materialForm, saving, tr]);
 
   const submitAsset = useCallback(async () => {
     if (saving) return;
@@ -622,11 +623,11 @@ export default function InventoriesPage() {
       closeAssetForm();
       await loadLocal();
     } catch (error: unknown) {
-      setAssetFormError(error instanceof Error ? error.message : "Unable to save company asset.");
+      setAssetFormError(error instanceof Error ? tr(error.message) : tr("Unable to save company asset."));
     } finally {
       setSaving(false);
     }
-  }, [assetForm, closeAssetForm, editingAsset?.uuid, loadLocal, saving]);
+  }, [assetForm, closeAssetForm, editingAsset?.uuid, loadLocal, saving, tr]);
 
   const confirmDelete = useCallback(async () => {
     if (!pendingDelete) return;
@@ -777,9 +778,9 @@ export default function InventoriesPage() {
     <RequirePermission permission={["inventory_master.view", "inventory.request"]}>
       <div className="mx-auto max-w-[1600px] p-6 lg:p-8">
         <PageHeader
-          title="Inventory & Assets"
-          subtitle="Master data foundation with offline-first sync for vendors, warehouses, materials, and company assets."
-        >
+            title={tr("Inventory & Assets")}
+            subtitle={tr("Master data foundation with offline-first sync for vendors, warehouses, materials, and company assets.")}
+          >
           <div className="flex flex-wrap gap-2">
             {[
               { id: "materials", label: "Materials" },
@@ -797,7 +798,7 @@ export default function InventoriesPage() {
                     : "border border-slate-300 text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
                 }`}
               >
-                {item.label}
+                {tr(item.label)}
               </button>
             ))}
             <button
@@ -807,14 +808,14 @@ export default function InventoriesPage() {
               }}
               className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
             >
-              Sync Inventory
+            {tr("Sync Inventories")}
             </button>
             <button
               type="button"
               onClick={openCreate}
               className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-700"
             >
-              Create {currentTabLabel}
+              {tr("Create")} {tr(currentTabLabel)}
             </button>
             {tab === "assets" ? (
               <button
@@ -822,7 +823,7 @@ export default function InventoriesPage() {
                 onClick={() => setAssetTypeModalOpen(true)}
                 className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
               >
-                Asset Types
+                {tr("Asset Types")}
               </button>
             ) : null}
           </div>
@@ -830,126 +831,236 @@ export default function InventoriesPage() {
 
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
-            <div className="text-sm font-medium text-slate-500">Vendors</div>
+            <div className="text-sm font-medium text-slate-500">{tr("Vendors")}</div>
             <div className="mt-2 text-3xl font-semibold text-slate-900 dark:text-white">{summary.vendorCount}</div>
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
-            <div className="text-sm font-medium text-slate-500">Warehouses</div>
+            <div className="text-sm font-medium text-slate-500">{tr("Warehouses")}</div>
             <div className="mt-2 text-3xl font-semibold text-slate-900 dark:text-white">{summary.warehouseCount}</div>
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
-            <div className="text-sm font-medium text-slate-500">Low Stock Alerts</div>
+            <div className="text-sm font-medium text-slate-500">{tr("Low Stock Alerts")}</div>
             <div className="mt-2 text-3xl font-semibold text-amber-600 dark:text-amber-400">{summary.lowStockCount}</div>
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
-            <div className="text-sm font-medium text-slate-500">Available Assets</div>
+            <div className="text-sm font-medium text-slate-500">{tr("Available Assets")}</div>
             <div className="mt-2 text-3xl font-semibold text-emerald-600 dark:text-emerald-400">{summary.availableAssets}</div>
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
-            <div className="text-sm font-medium text-slate-500">Assets Requiring Attention</div>
+            <div className="text-sm font-medium text-slate-500">{tr("Assets Requiring Attention")}</div>
             <div className="mt-2 text-3xl font-semibold text-slate-900 dark:text-white">{summary.attentionAssets}</div>
-            <div className="mt-1 text-xs text-slate-500">allocated, maintenance, or damaged</div>
+            <div className="mt-1 text-xs text-slate-500">{tr("allocated, maintenance, or damaged")}</div>
           </div>
         </div>
 
         <div className="mt-6">{activeDataTable}</div>
       </div>
 
-      <Modal isOpen={vendorFormOpen} onClose={closeVendorForm} title={editingVendor ? "Edit Vendor" : "Create Vendor"} size="lg">
+      <Modal isOpen={vendorFormOpen} onClose={closeVendorForm} title={editingVendor ? tr("Edit Vendor") : tr("Create Vendor")} size="lg">
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            <FormField label="Vendor Name" value={vendorForm.name} onChange={(value) => setVendorForm((prev) => ({ ...prev, name: String(value) }))} required />
-            <FormField label="Phone" value={vendorForm.phone} onChange={(value) => setVendorForm((prev) => ({ ...prev, phone: String(value) }))} />
-            <FormField label="Email" type="email" value={vendorForm.email} onChange={(value) => setVendorForm((prev) => ({ ...prev, email: String(value) }))} />
             <FormField
-              label="Status"
+              label={tr("Vendor Name")}
+              value={vendorForm.name}
+              onChange={(value) => setVendorForm((prev) => ({ ...prev, name: String(value) }))}
+              required
+            />
+
+            <FormField
+              label={tr("Phone")}
+              value={vendorForm.phone}
+              onChange={(value) => setVendorForm((prev) => ({ ...prev, phone: String(value) }))}
+            />
+
+            <FormField
+              label={tr("Email")}
+              type="email"
+              value={vendorForm.email}
+              onChange={(value) => setVendorForm((prev) => ({ ...prev, email: String(value) }))}
+            />
+
+            <FormField
+              label={tr("Status")}
               type="select"
               value={vendorForm.status}
               onChange={(value) => setVendorForm((prev) => ({ ...prev, status: String(value) as VendorFormState["status"] }))}
               options={[
-                { value: "active", label: "Active" },
-                { value: "inactive", label: "Inactive" },
+                { value: "active", label: tr("Active") },
+                { value: "inactive", label: tr("Inactive") },
               ]}
               required
             />
           </div>
-          <FormField label="Address" type="textarea" value={vendorForm.address} onChange={(value) => setVendorForm((prev) => ({ ...prev, address: String(value) }))} rows={4} />
+
+          <FormField
+            label={tr("Address")}
+            type="textarea"
+            value={vendorForm.address}
+            onChange={(value) => setVendorForm((prev) => ({ ...prev, address: String(value) }))}
+            rows={4}
+          />
+
           {vendorFormError && <p className="text-sm text-red-600">{vendorFormError}</p>}
+
           <div className="flex justify-end gap-3">
-            <button type="button" onClick={closeVendorForm} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]">Cancel</button>
-            <button type="button" disabled={saving} onClick={() => { void submitVendor(); }} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60">{saving ? "Saving..." : editingVendor ? "Update Vendor" : "Create Vendor"}</button>
+            <button
+              type="button"
+              onClick={closeVendorForm}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
+            >
+              {tr("Cancel")}
+            </button>
+
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => {
+                void submitVendor();
+              }}
+              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {saving ? tr("Saving...") : editingVendor ? tr("Update Vendor") : tr("Create Vendor")}
+            </button>
           </div>
         </div>
       </Modal>
 
-      <Modal isOpen={warehouseFormOpen} onClose={closeWarehouseForm} title={editingWarehouse ? "Edit Warehouse" : "Create Warehouse"} size="md">
+      <Modal isOpen={warehouseFormOpen} onClose={closeWarehouseForm} title={editingWarehouse ? tr("Edit Warehouse") : tr("Create Warehouse")} size="md">
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-            <FormField label="Warehouse Name" value={warehouseForm.name} onChange={(value) => setWarehouseForm((prev) => ({ ...prev, name: String(value) }))} required />
-            <FormField label="Location" value={warehouseForm.location} onChange={(value) => setWarehouseForm((prev) => ({ ...prev, location: String(value) }))} />
             <FormField
-              label="Status"
+              label={tr("Warehouse Name")}
+              value={warehouseForm.name}
+              onChange={(value) => setWarehouseForm((prev) => ({ ...prev, name: String(value) }))}
+              required
+            />
+
+            <FormField
+              label={tr("Location")}
+              value={warehouseForm.location}
+              onChange={(value) => setWarehouseForm((prev) => ({ ...prev, location: String(value) }))}
+            />
+
+            <FormField
+              label={tr("Status")}
               type="select"
               value={warehouseForm.status}
               onChange={(value) => setWarehouseForm((prev) => ({ ...prev, status: String(value) as WarehouseFormState["status"] }))}
               options={[
-                { value: "active", label: "Active" },
-                { value: "inactive", label: "Inactive" },
+                { value: "active", label: tr("Active") },
+                { value: "inactive", label: tr("Inactive") },
               ]}
               required
             />
           </div>
+
           {warehouseFormError && <p className="text-sm text-red-600">{warehouseFormError}</p>}
+
           <div className="flex justify-end gap-3">
-            <button type="button" onClick={closeWarehouseForm} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]">Cancel</button>
-            <button type="button" disabled={saving} onClick={() => { void submitWarehouse(); }} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60">{saving ? "Saving..." : editingWarehouse ? "Update Warehouse" : "Create Warehouse"}</button>
+            <button
+              type="button"
+              onClick={closeWarehouseForm}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
+            >
+              {tr("Cancel")}
+            </button>
+
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => {
+                void submitWarehouse();
+              }}
+              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {saving ? tr("Saving...") : editingWarehouse ? tr("Update Warehouse") : tr("Create Warehouse")}
+            </button>
           </div>
         </div>
       </Modal>
 
-      <Modal isOpen={materialFormOpen} onClose={closeMaterialForm} title={editingMaterial ? "Edit Material" : "Create Material"} size="xl">
+      <Modal isOpen={materialFormOpen} onClose={closeMaterialForm} title={editingMaterial ? tr("Edit Material") : tr("Create Material")} size="xl">
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
-            <FormField label="Material Name" value={materialForm.name} onChange={(value) => setMaterialForm((prev) => ({ ...prev, name: String(value) }))} required />
-            <FormField label="Type" value={materialForm.material_type} onChange={(value) => setMaterialForm((prev) => ({ ...prev, material_type: String(value) }))} placeholder="cement, cable, steel..." />
-            <FormField label="Unit" value={materialForm.unit} onChange={(value) => setMaterialForm((prev) => ({ ...prev, unit: String(value) }))} required />
             <FormField
-              label="Reference Unit Price (USD)"
+              label={tr("Material Name")}
+              value={materialForm.name}
+              onChange={(value) => setMaterialForm((prev) => ({ ...prev, name: String(value) }))}
+              required
+            />
+
+            <FormField
+              label={tr("Type")}
+              value={materialForm.material_type}
+              onChange={(value) => setMaterialForm((prev) => ({ ...prev, material_type: String(value) }))}
+              placeholder={tr("cement, cable, steel...")}
+            />
+
+            <FormField
+              label={tr("Unit")}
+              value={materialForm.unit}
+              onChange={(value) => setMaterialForm((prev) => ({ ...prev, unit: String(value) }))}
+              required
+            />
+
+            <FormField
+              label={tr("Reference Unit Price (USD)")}
               type="number"
               value={materialForm.reference_unit_price}
               onChange={(value) => setMaterialForm((prev) => ({ ...prev, reference_unit_price: String(value) }))}
-              placeholder="Optional"
+              placeholder={tr("Optional")}
             />
+
             <FormField
-              label={editingMaterial?.has_warehouse_stock ? "Warehouse Managed Stock" : "Opening Quantity"}
+              label={editingMaterial?.has_warehouse_stock ? tr("Warehouse Managed Stock") : tr("Opening Quantity")}
               type="number"
               value={materialForm.quantity}
               onChange={(value) => setMaterialForm((prev) => ({ ...prev, quantity: String(value) }))}
               disabled={Boolean(editingMaterial?.has_warehouse_stock)}
               required
             />
+
             <FormField
-              label={editingMaterial?.has_warehouse_stock ? "Opening Warehouse (Locked)" : "Opening Warehouse"}
+              label={editingMaterial?.has_warehouse_stock ? tr("Opening Warehouse (Locked)") : tr("Opening Warehouse")}
               type="select"
               value={materialForm.opening_warehouse_id}
               onChange={(value) => setMaterialForm((prev) => ({ ...prev, opening_warehouse_id: String(value) }))}
               options={warehouses.map((item) => ({ value: String(item.id ?? ""), label: item.name }))}
-              placeholder="Select warehouse"
+              placeholder={tr("Select warehouse")}
               disabled={Boolean(editingMaterial?.has_warehouse_stock)}
             />
-            <FormField label="Min Stock Level" type="number" value={materialForm.min_stock_level} onChange={(value) => setMaterialForm((prev) => ({ ...prev, min_stock_level: String(value) }))} required />
+
             <FormField
-              label="Supplier"
+              label={tr("Min Stock Level")}
+              type="number"
+              value={materialForm.min_stock_level}
+              onChange={(value) => setMaterialForm((prev) => ({ ...prev, min_stock_level: String(value) }))}
+              required
+            />
+
+            <FormField
+              label={tr("Supplier")}
               type="select"
               value={materialForm.supplier_id}
               onChange={(value) => setMaterialForm((prev) => ({ ...prev, supplier_id: String(value) }))}
               options={vendorOptions}
-              placeholder="Select supplier"
+              placeholder={tr("Select supplier")}
             />
-            <FormField label="Batch No" value={materialForm.batch_no} onChange={(value) => setMaterialForm((prev) => ({ ...prev, batch_no: String(value) }))} />
-            <FormField label="Serial No" value={materialForm.serial_no} onChange={(value) => setMaterialForm((prev) => ({ ...prev, serial_no: String(value) }))} />
+
             <FormField
-              label="Expiry Tracking"
+              label={tr("Batch No")}
+              value={materialForm.batch_no}
+              onChange={(value) => setMaterialForm((prev) => ({ ...prev, batch_no: String(value) }))}
+            />
+
+            <FormField
+              label={tr("Serial No")}
+              value={materialForm.serial_no}
+              onChange={(value) => setMaterialForm((prev) => ({ ...prev, serial_no: String(value) }))}
+            />
+
+            <FormField
+              label={tr("Expiry Tracking")}
               type="select"
               value={materialForm.track_expiry}
               onChange={(value) =>
@@ -960,148 +1071,194 @@ export default function InventoriesPage() {
                 }))
               }
               options={[
-                { value: "no", label: "No Expiry" },
-                { value: "yes", label: "Track Expiry" },
+                { value: "no", label: tr("No Expiry") },
+                { value: "yes", label: tr("Track Expiry") },
               ]}
               required
             />
+
             <FormField
-              label={materialForm.track_expiry === "yes" ? "Expiry Date" : "Expiry Date (Not Needed)"}
+              label={materialForm.track_expiry === "yes" ? tr("Expiry Date") : tr("Expiry Date (Not Needed)")}
               type="date"
               value={materialForm.expiry_date}
               onChange={(value) => setMaterialForm((prev) => ({ ...prev, expiry_date: String(value) }))}
               disabled={materialForm.track_expiry !== "yes"}
             />
+
             <FormField
-              label="Status"
+              label={tr("Status")}
               type="select"
               value={materialForm.status}
               onChange={(value) => setMaterialForm((prev) => ({ ...prev, status: String(value) as MaterialFormState["status"] }))}
               options={[
-                { value: "active", label: "Active" },
-                { value: "inactive", label: "Inactive" },
+                { value: "active", label: tr("Active") },
+                { value: "inactive", label: tr("Inactive") },
               ]}
               required
             />
           </div>
-          {/* <p className="text-xs text-slate-500">
-            Use <span className="font-semibold">No Expiry</span> for materials like brick, block, sand, gravel, steel, and similar items.
-          </p>
-          {editingMaterial?.has_warehouse_stock ? (
-            <p className="text-xs text-slate-500">
-              This material now uses warehouse stock records. Change stock through purchase receipts, issue flows, or warehouse assignment instead of editing the quantity here.
-            </p>
-          ) : Number(editingMaterial?.legacy_quantity ?? 0) > 0 ? (
-            <p className="text-xs text-amber-600">
-              This material still has {formatQuantity(Number(editingMaterial?.legacy_quantity ?? 0))} units of legacy stock. Choose the warehouse where that stock is actually stored and save once to assign it.
-            </p>
-          ) : (
-            <p className="text-xs text-slate-500">
-              For new materials with starting stock, choose the warehouse where that opening quantity is physically stored.
-            </p>
-          )} */}
-          {/* <p className="text-xs text-slate-500">
-            Reference unit price is a procurement default for autofill. The actual purchase price can still change on each purchase request and again at receive time.
-          </p> */}
-          <FormField label="Notes" type="textarea" value={materialForm.notes} onChange={(value) => setMaterialForm((prev) => ({ ...prev, notes: String(value) }))} rows={4} />
+
+          <FormField
+            label={tr("Notes")}
+            type="textarea"
+            value={materialForm.notes}
+            onChange={(value) => setMaterialForm((prev) => ({ ...prev, notes: String(value) }))}
+            rows={4}
+          />
+
           {materialFormError && <p className="text-sm text-red-600">{materialFormError}</p>}
+
           <div className="flex justify-end gap-3">
-            <button type="button" onClick={closeMaterialForm} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]">Cancel</button>
-            <button type="button" disabled={saving} onClick={() => { void submitMaterial(); }} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60">{saving ? "Saving..." : editingMaterial ? "Update Material" : "Create Material"}</button>
+            <button
+              type="button"
+              onClick={closeMaterialForm}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
+            >
+              {tr("Cancel")}
+            </button>
+
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => {
+                void submitMaterial();
+              }}
+              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {saving ? tr("Saving...") : editingMaterial ? tr("Update Material") : tr("Create Material")}
+            </button>
           </div>
         </div>
       </Modal>
 
-      <Modal isOpen={assetFormOpen} onClose={closeAssetForm} title={editingAsset ? "Edit Company Asset" : "Create Company Asset"} size="xl">
+
+      <Modal isOpen={assetFormOpen} onClose={closeAssetForm} title={editingAsset ? tr("Edit Company Asset") : tr("Create Company Asset")} size="xl">
         <div className="space-y-4">
-          {/* <div className="rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-100">
-            Company assets now work like reusable stock lines. One row can represent a large available quantity such as <span className="font-semibold">Desktop = 5000</span>, while request and allocation flows move quantities in and out of that stock.
-          </div> */}
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
             <FormField
-              label="Asset Code"
+              label={tr("Asset Code")}
               value={assetForm.asset_code}
               onChange={(value) => setAssetForm((prev) => ({ ...prev, asset_code: String(value).toUpperCase() }))}
               placeholder="DESKTOP-STOCK"
               required
             />
-            <FormField label="Asset Name" value={assetForm.asset_name} onChange={(value) => setAssetForm((prev) => ({ ...prev, asset_name: String(value) }))} required />
+
+            <FormField
+              label={tr("Asset Name")}
+              value={assetForm.asset_name}
+              onChange={(value) => setAssetForm((prev) => ({ ...prev, asset_name: String(value) }))}
+              required
+            />
+
             <div className="space-y-2">
               <FormField
-                label="Asset Type"
+                label={tr("Asset Type")}
                 type="select"
                 value={assetForm.asset_type}
                 onChange={(value) => setAssetForm((prev) => ({ ...prev, asset_type: String(value) }))}
                 options={assetTypeOptions}
                 required
               />
+
               <button
                 type="button"
                 onClick={() => setAssetTypeModalOpen(true)}
                 className="text-xs font-semibold text-blue-600 transition-colors hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
               >
-                Manage asset types
+                {tr("Manage asset types")}
               </button>
             </div>
+
             <FormField
-              label="Available Quantity"
+              label={tr("Available Quantity")}
               type="number"
               value={assetForm.quantity}
               onChange={(value) => setAssetForm((prev) => ({ ...prev, quantity: String(value) }))}
               required
             />
+
             <FormField
-              label="Supplier"
+              label={tr("Supplier")}
               type="select"
               value={assetForm.supplier_id}
               onChange={(value) => setAssetForm((prev) => ({ ...prev, supplier_id: String(value) }))}
               options={vendorOptions}
-              placeholder="Select supplier"
+              placeholder={tr("Select supplier")}
             />
-            <FormField label="Serial / Model No" value={assetForm.serial_no} onChange={(value) => setAssetForm((prev) => ({ ...prev, serial_no: String(value) }))} />
+
             <FormField
-              label="Status"
+              label={tr("Serial / Model No")}
+              value={assetForm.serial_no}
+              onChange={(value) => setAssetForm((prev) => ({ ...prev, serial_no: String(value) }))}
+            />
+
+            <FormField
+              label={tr("Status")}
               type="select"
               value={assetForm.status}
               onChange={(value) => setAssetForm((prev) => ({ ...prev, status: String(value) as AssetFormState["status"] }))}
               options={[
-                { value: "available", label: "Available" },
-                { value: "allocated", label: "Allocated" },
-                { value: "maintenance", label: "Maintenance" },
-                { value: "damaged", label: "Damaged" },
-                { value: "retired", label: "Retired" },
+                { value: "available", label: tr("Available") },
+                { value: "allocated", label: tr("Allocated") },
+                { value: "maintenance", label: tr("Maintenance") },
+                { value: "damaged", label: tr("Damaged") },
+                { value: "retired", label: tr("Retired") },
               ]}
               required
             />
+
             <FormField
-              label="Warehouse"
+              label={tr("Warehouse")}
               type="select"
               value={assetForm.current_warehouse_id}
               onChange={(value) => setAssetForm((prev) => ({ ...prev, current_warehouse_id: String(value) }))}
               options={warehouses.map((item) => ({ value: String(item.id ?? ""), label: item.name }))}
-              placeholder="Select warehouse"
+              placeholder={tr("Select warehouse")}
             />
           </div>
-          {/* <p className="text-xs text-slate-500">
-            Example: create one row with <span className="font-semibold">Asset Code = DESKTOP-STOCK</span> and <span className="font-semibold">Available Quantity = 5000</span>. Allocation and return workflows will move quantities against this stock instead of creating 5000 separate rows.
-          </p> */}
-          <FormField label="Notes" type="textarea" value={assetForm.notes} onChange={(value) => setAssetForm((prev) => ({ ...prev, notes: String(value) }))} rows={4} />
+
+          <FormField
+            label={tr("Notes")}
+            type="textarea"
+            value={assetForm.notes}
+            onChange={(value) => setAssetForm((prev) => ({ ...prev, notes: String(value) }))}
+            rows={4}
+          />
+
           {assetFormError && <p className="text-sm text-red-600">{assetFormError}</p>}
+
           <div className="flex justify-end gap-3">
-            <button type="button" onClick={closeAssetForm} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]">Cancel</button>
-            <button type="button" disabled={saving} onClick={() => { void submitAsset(); }} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60">{saving ? "Saving..." : editingAsset ? "Update Asset" : "Create Asset"}</button>
+            <button
+              type="button"
+              onClick={closeAssetForm}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
+            >
+              {tr("Cancel")}
+            </button>
+
+            <button
+              type="button"
+              disabled={saving}
+              onClick={() => {
+                void submitAsset();
+              }}
+              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {saving ? tr("Saving...") : editingAsset ? tr("Update Asset") : tr("Create Asset")}
+            </button>
           </div>
         </div>
       </Modal>
 
-      <ConfirmDialog
+
+     <ConfirmDialog
         isOpen={Boolean(pendingDelete)}
         onClose={() => setPendingDelete(null)}
         onConfirm={() => {
           void confirmDelete();
         }}
-        title={`Delete ${currentTabLabel}`}
-        message={`Are you sure you want to delete this ${currentTabLabel.toLowerCase()}? This will also sync the delete when the device is online.`}
+        title={`${tr("Delete")} ${tr(currentTabLabel)}`}
+        message={`${tr("Are you sure you want to delete this")} ${tr(currentTabLabel.toLowerCase())}? ${tr("This will also sync the delete when the device is online.")}`}
       />
 
       <AssetTypeManagerModal

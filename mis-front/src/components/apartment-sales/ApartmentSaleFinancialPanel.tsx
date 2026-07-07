@@ -1,6 +1,7 @@
 ﻿"use client";
 
 import { useState, type Dispatch, type SetStateAction } from "react";
+import { DocumentFileDropzone } from "@/components/documents/DocumentFileDropzone";
 import { FormField } from "@/components/ui/FormField";
 import { Modal } from "@/components/ui/modal";
 import type { ApartmentSaleFinancialRow } from "@/db/localDB";
@@ -28,6 +29,7 @@ export type ReceiptFormData = {
   account_id: string;
   receipt_no: string;
   notes: string;
+  attachment_files: File[];
 };
 
 export type CompanyInstallmentPaymentRow = {
@@ -59,6 +61,7 @@ export const createEmptyReceiptForm = (): ReceiptFormData => ({
   account_id: "",
   receipt_no: "",
   notes: "",
+  attachment_files: [],
 });
 
 type ApartmentSaleFinancialPanelProps = {
@@ -93,6 +96,7 @@ type ApartmentSaleFinancialPanelProps = {
   receiptError: string | null;
   onReceiptFormChange: Dispatch<SetStateAction<ReceiptFormData>>;
   onReceiptSave: () => Promise<boolean>;
+  onReceiptAttachmentSave: (receipt: MunicipalityReceipt, files: File[]) => Promise<void>;
   companyInstallmentRows: CompanyInstallmentPaymentRow[];
   companyInstallmentLoading: boolean;
 };
@@ -129,10 +133,16 @@ export default function ApartmentSaleFinancialPanel({
   receiptError,
   onReceiptFormChange,
   onReceiptSave,
+  onReceiptAttachmentSave,
   companyInstallmentRows,
   companyInstallmentLoading,
 }: ApartmentSaleFinancialPanelProps) {
   const [receiptModalOpen, setReceiptModalOpen] = useState(false);
+  const [receiptAttachmentModalOpen, setReceiptAttachmentModalOpen] = useState(false);
+  const [selectedReceipt, setSelectedReceipt] = useState<MunicipalityReceipt | null>(null);
+  const [receiptAttachmentFiles, setReceiptAttachmentFiles] = useState<File[]>([]);
+  const [receiptAttachmentSaving, setReceiptAttachmentSaving] = useState(false);
+  const [receiptAttachmentError, setReceiptAttachmentError] = useState<string | null>(null);
   if (!open) return null;
 
   const remainingMunicipality = Number(financial?.remaining_municipality ?? 0);
@@ -149,6 +159,43 @@ export default function ApartmentSaleFinancialPanel({
     const ok = await onReceiptSave();
     if (ok) {
       setReceiptModalOpen(false);
+    }
+  };
+
+  const openReceiptAttachmentModal = (receipt: MunicipalityReceipt) => {
+    setSelectedReceipt(receipt);
+    setReceiptAttachmentFiles([]);
+    setReceiptAttachmentError(null);
+    setReceiptAttachmentModalOpen(true);
+  };
+
+  const closeReceiptAttachmentModal = (force = false) => {
+    if (receiptAttachmentSaving && !force) return;
+    setReceiptAttachmentModalOpen(false);
+    setSelectedReceipt(null);
+    setReceiptAttachmentFiles([]);
+    setReceiptAttachmentError(null);
+  };
+
+  const handleReceiptAttachmentSubmit = async () => {
+    if (!selectedReceipt) {
+      setReceiptAttachmentError("Select a receipt first.");
+      return;
+    }
+    if (receiptAttachmentFiles.length === 0) {
+      setReceiptAttachmentError("Choose one or more attachment files.");
+      return;
+    }
+
+    setReceiptAttachmentSaving(true);
+    setReceiptAttachmentError(null);
+    try {
+      await onReceiptAttachmentSave(selectedReceipt, receiptAttachmentFiles);
+      closeReceiptAttachmentModal(true);
+    } catch (error: unknown) {
+      setReceiptAttachmentError(error instanceof Error ? error.message : "Failed to upload receipt attachments.");
+    } finally {
+      setReceiptAttachmentSaving(false);
     }
   };
 
@@ -303,18 +350,19 @@ export default function ApartmentSaleFinancialPanel({
                     <th className="px-3 py-2">Date</th>
                     <th className="px-3 py-2">Method</th>
                     <th className="px-3 py-2">Amount</th>
+                    <th className="px-3 py-2 text-right">Actions</th>
                   </tr>
                 </thead>
                 <tbody>
                   {receiptLoading ? (
                     <tr>
-                      <td className="px-3 py-3 text-slate-500" colSpan={4}>
+                      <td className="px-3 py-3 text-slate-500" colSpan={5}>
                         Loading receipts...
                       </td>
                     </tr>
                   ) : receiptRows.length === 0 ? (
                     <tr>
-                      <td className="px-3 py-3 text-slate-500" colSpan={4}>
+                      <td className="px-3 py-3 text-slate-500" colSpan={5}>
                         No municipality receipts yet.
                       </td>
                     </tr>
@@ -325,6 +373,15 @@ export default function ApartmentSaleFinancialPanel({
                         <td className="px-3 py-2 text-slate-600 dark:text-slate-300">{item.payment_date}</td>
                         <td className="px-3 py-2 text-slate-600 dark:text-slate-300">{item.payment_method}</td>
                         <td className="px-3 py-2 font-medium text-slate-900 dark:text-white">{money(item.amount)}</td>
+                        <td className="px-3 py-2 text-right">
+                          <button
+                            type="button"
+                            onClick={() => openReceiptAttachmentModal(item)}
+                            className="rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-100 dark:border-[#2a2a3e] dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
+                          >
+                            Add Attachment
+                          </button>
+                        </td>
                       </tr>
                     ))
                   )}
@@ -339,7 +396,7 @@ export default function ApartmentSaleFinancialPanel({
                 setReceiptModalOpen(false);
               }}
               title="Add Municipality Receipt"
-              size="md"
+              size="lg"
             >
               <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
                 <FormField
@@ -392,6 +449,32 @@ export default function ApartmentSaleFinancialPanel({
                   value={receiptForm.notes}
                   onChange={(value) => onReceiptFormChange((prev) => ({ ...prev, notes: String(value) }))}
                 />
+                <div className="md:col-span-2 rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3 dark:border-[#2a2a3e] dark:bg-[#0a0a0f]">
+                  <div className="text-sm font-semibold text-slate-900 dark:text-white">Receipt Attachments</div>
+                  <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                    Upload one or more files for this municipality receipt. They will appear in the Sale Attachments section after save.
+                  </div>
+                </div>
+                <div className="md:col-span-2">
+                  <DocumentFileDropzone
+                    files={receiptForm.attachment_files}
+                    onFilesChange={(files) => onReceiptFormChange((prev) => ({ ...prev, attachment_files: files }))}
+                    onRemoveFile={(index) =>
+                      onReceiptFormChange((prev) => ({
+                        ...prev,
+                        attachment_files: prev.attachment_files.filter((_, currentIndex) => currentIndex !== index),
+                      }))
+                    }
+                    onClearFiles={() => onReceiptFormChange((prev) => ({ ...prev, attachment_files: [] }))}
+                    multiple
+                    accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx"
+                    showSummary={false}
+                    title="Drop municipality receipt files here"
+                    subtitle="Drag and drop one or more files, or browse from your device."
+                    browseLabel="Browse Files"
+                    emptyStateText="No receipt attachment selected yet."
+                  />
+                </div>
               </div>
 
                   {receiptError && <p className="mt-3 text-sm text-red-600">{receiptError}</p>}
@@ -420,6 +503,61 @@ export default function ApartmentSaleFinancialPanel({
                 >
                   {receiptSaving ? "Saving..." : "Save Receipt"}
                 </button>
+              </div>
+            </Modal>
+
+            <Modal
+              isOpen={receiptAttachmentModalOpen}
+              onClose={closeReceiptAttachmentModal}
+              title={selectedReceipt ? `Add Attachment To ${selectedReceipt.receipt_no}` : "Add Receipt Attachment"}
+              size="lg"
+            >
+              <div className="space-y-4">
+                {selectedReceipt ? (
+                  <div className="rounded-xl border border-slate-200 bg-slate-50/70 px-4 py-3 dark:border-[#2a2a3e] dark:bg-[#0a0a0f]">
+                    <div className="text-sm font-semibold text-slate-900 dark:text-white">{selectedReceipt.receipt_no}</div>
+                    <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                      Date: {selectedReceipt.payment_date} | Amount: {money(selectedReceipt.amount)} | Method: {selectedReceipt.payment_method}
+                    </div>
+                  </div>
+                ) : null}
+
+                <DocumentFileDropzone
+                  files={receiptAttachmentFiles}
+                  onFilesChange={setReceiptAttachmentFiles}
+                  onRemoveFile={(index) => setReceiptAttachmentFiles((current) => current.filter((_, currentIndex) => currentIndex !== index))}
+                  onClearFiles={() => setReceiptAttachmentFiles([])}
+                  multiple
+                  accept=".pdf,.jpg,.jpeg,.png,.doc,.docx,.xls,.xlsx"
+                  showSummary={false}
+                  title="Drop municipality receipt files here"
+                  subtitle="Add the receipt files now. They will appear in the Sale Attachments section right after upload."
+                  browseLabel="Browse Files"
+                  emptyStateText="No receipt attachment selected yet."
+                />
+
+                {receiptAttachmentError ? <p className="text-sm text-red-600">{receiptAttachmentError}</p> : null}
+
+                <div className="flex justify-end gap-3">
+                  <button
+                    type="button"
+                    disabled={receiptAttachmentSaving}
+                    onClick={() => closeReceiptAttachmentModal()}
+                    className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    Cancel
+                  </button>
+                  <button
+                    type="button"
+                    disabled={receiptAttachmentSaving}
+                    onClick={() => {
+                      void handleReceiptAttachmentSubmit();
+                    }}
+                    className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+                  >
+                    {receiptAttachmentSaving ? "Uploading..." : "Upload Attachment"}
+                  </button>
+                </div>
               </div>
             </Modal>
           </div>

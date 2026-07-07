@@ -3,6 +3,7 @@ export type FormMode = "create" | "edit" | null;
 export type PaymentType = "full" | "installment";
 export type SaleStatus = "active" | "pending" | "approved" | "completed" | "cancelled" | "defaulted" | "terminated";
 export type InstallmentFrequency = "weekly" | "monthly" | "quarterly" | "custom_dates";
+export type SaleKind = "primary" | "resale";
 
 export type ApartmentSaleCustomDate = {
   installment_no: number;
@@ -11,6 +12,14 @@ export type ApartmentSaleCustomDate = {
 };
 
 export type ApartmentSaleFormData = {
+  sale_kind: SaleKind;
+  previous_sale_id: string;
+  previous_sale_uuid: string;
+  previous_sale_sale_id: string;
+  seller_customer_id: string;
+  seller_customer_uuid: string;
+  seller_customer_name: string;
+  ownership_sequence: string;
   customer_id: string;
   apartment_id: string;
   sale_date: string;
@@ -37,6 +46,14 @@ export const statusFromPaymentType = (paymentType: PaymentType): SaleStatus =>
   "pending";
 
 export const createEmptyApartmentSaleForm = (): ApartmentSaleFormData => ({
+  sale_kind: "primary",
+  previous_sale_id: "",
+  previous_sale_uuid: "",
+  previous_sale_sale_id: "",
+  seller_customer_id: "",
+  seller_customer_uuid: "",
+  seller_customer_name: "",
+  ownership_sequence: "",
   customer_id: "",
   apartment_id: "",
   sale_date: today(),

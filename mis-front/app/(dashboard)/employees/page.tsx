@@ -8,6 +8,7 @@ import { employeeColumns } from "@/components/employees/employee.columns";
 import { EmployeeRow } from "@/db/localDB";
 import EmployeeForm from "@/components/employees/EmployeeForm";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
+import { notifyInfo } from "@/lib/notify";
 
 import {
   createEmptyEmployeeForm,
@@ -23,6 +24,7 @@ import {
   employeeDelete,
   employeeUpdate
 } from "@/modules/employees/employees.repo";
+import { documentUpload } from "@/modules/documents/documents.repo";
 
 const LOCAL_LIST_PAGE_SIZE = 200;
 const TABLE_PAGE_SIZE = 10;
@@ -58,6 +60,7 @@ const toForm = (row: EmployeeRow): EmployeeFormData => ({
     phone: row.phone ?? 0,
     status: normalizeEmployeeStatus(row.status),
     hire_date: toDateInput(row.hire_date),
+    attachment_files: [],
   });
 
 export default function EmployeePage() {
@@ -127,12 +130,38 @@ export default function EmployeePage() {
     setForm(createEmptyEmployeeForm());
   }, [closeForm, formMode]);
 
-    const openEditForm = useCallback((row: EmployeeRow) => {
+  const openEditForm = useCallback((row: EmployeeRow) => {
 
     setFormMode("edit");
     setEditingUuid(row.uuid);
     setFormError(null);
     setForm(toForm(row));
+  }, []);
+
+  const uploadEmployeeAttachments = useCallback(async (employee: EmployeeRow, files: File[]) => {
+    if (!files.length) return;
+
+    const employeeName = [employee.first_name, employee.last_name].filter(Boolean).join(" ").trim() || employee.first_name || "Employee";
+    const results = await Promise.allSettled(
+      files.map((file) =>
+        documentUpload({
+          module: "employee",
+          documentType: "employee_attachment",
+          documentTypeLabel: "Employee Attachment",
+          referenceId: Number(employee.id ?? 0),
+          referenceUuid: employee.uuid,
+          referenceLabel: employeeName,
+          file,
+        })
+      )
+    );
+
+    const failed = results.filter((result) => result.status === "rejected").length;
+    if (failed > 0) {
+      notifyInfo(
+        `${failed} employee attachment${failed === 1 ? "" : "s"} could not be linked right now. The employee itself was saved successfully.`
+      );
+    }
   }, []);
 
   const handleSave = useCallback(async () => {
@@ -159,11 +188,13 @@ export default function EmployeePage() {
           status:  form.status,
           hire_date:  form.hire_date,
         };
+        let savedEmployee: EmployeeRow;
         if (editingUuid) {
-          await employeeUpdate(editingUuid, payload);
+          savedEmployee = await employeeUpdate(editingUuid, payload);
         } else {
-          await employeeCreate(payload);
+          savedEmployee = await employeeCreate(payload);
         }
+        await uploadEmployeeAttachments(savedEmployee, form.attachment_files);
         closeForm();
         await refresh();
       } catch (error: unknown) {
@@ -171,7 +202,7 @@ export default function EmployeePage() {
       } finally {
         setSaving(false);
       }
-  }, [closeForm, editingUuid, form, refresh, saving]);
+  }, [closeForm, editingUuid, form, refresh, saving, uploadEmployeeAttachments]);
   
   const handleDelete = useCallback(async () => {
     if (!pendingDelete?.uuid) return;

@@ -5,6 +5,7 @@ import {
   type ApartmentRentalRow,
   type ApartmentRow,
   type CustomerRow,
+  type EmployeeRow,
   type PendingModuleOpRow,
   type SystemDocumentLocalRow,
 } from "@/db/localDB";
@@ -16,8 +17,9 @@ import {
   enqueuePendingModuleOp,
   listPendingModuleOps,
 } from "@/modules/offline-ops/offline-ops.repo";
+import { apartmentPullByUuidToLocal } from "@/modules/apartments/apartments.repo";
 
-export type DocumentModuleKey = "customer" | "apartment" | "apartment_sale" | "rental";
+export type DocumentModuleKey = "customer" | "apartment" | "apartment_sale" | "rental" | "employee";
 
 export type SystemDocumentRow = {
   id: number;
@@ -73,6 +75,7 @@ const MODULE_LABELS: Record<DocumentModuleKey, string> = {
   apartment: "Apartment",
   apartment_sale: "Apartment Sale / Deed",
   rental: "Rental",
+  employee: "Employee",
 };
 
 const DOCUMENT_TYPES: Record<DocumentModuleKey, DocumentTypeOption[]> = {
@@ -90,25 +93,48 @@ const DOCUMENT_TYPES: Record<DocumentModuleKey, DocumentTypeOption[]> = {
     { value: "deed_document", label: "Deed Document" },
     { value: "sale_contract", label: "Sale Contract" },
     { value: "sale_receipt", label: "Sale Receipt" },
+    { value: "municipality_receipt", label: "Municipality Receipt" },
   ],
   rental: [
     { value: "rental_contract", label: "Rental Contract" },
     { value: "rental_receipt", label: "Rental Receipt" },
     { value: "tenant_document", label: "Tenant Document" },
   ],
+  employee: [
+    { value: "employee_contract", label: "Employee Contract" },
+    { value: "employee_id_document", label: "Employee ID Document" },
+    { value: "employee_attachment", label: "Employee Attachment" },
+  ],
 };
+
+export function getDefaultDocumentTypeOptions(module: DocumentModuleKey): DocumentTypeOption[] {
+  return [...(DOCUMENT_TYPES[module] ?? [])];
+}
 
 export const DOCUMENT_MODULE_OPTIONS: Array<{ value: DocumentModuleKey; label: string }> = [
   { value: "customer", label: "Customer" },
   { value: "apartment", label: "Apartment" },
   { value: "apartment_sale", label: "Apartment Sale / Deed" },
   { value: "rental", label: "Rental" },
+  { value: "employee", label: "Employee" },
 ];
 
 const isOnline = () => typeof navigator !== "undefined" && navigator.onLine;
 const asObj = (value: unknown): Obj => (typeof value === "object" && value !== null ? (value as Obj) : {});
 const nowIso = () => new Date().toISOString();
 const nowMs = () => Date.now();
+
+function deriveApartmentLocalId(uuid: string): number {
+  let hash = 0;
+  for (let index = 0; index < uuid.length; index += 1) {
+    hash = (hash * 31 + uuid.charCodeAt(index)) >>> 0;
+  }
+  return hash || 1;
+}
+
+function isTrustedApartmentReferenceId(referenceUuid: string, referenceId: number): boolean {
+  return referenceId > 0 && referenceId !== deriveApartmentLocalId(referenceUuid.trim());
+}
 
 function fileExtension(value: string): string {
   const clean = value.split("?")[0] ?? "";
@@ -236,6 +262,11 @@ function rentalLabel(row: ApartmentRentalRow, tenant?: CustomerRow, apartment?: 
   return `${row.rental_id || `Rental #${row.id ?? ""}`} - ${customerLabel(tenant)} - ${apartmentLabel(apartment)}`;
 }
 
+function employeeLabel(row: EmployeeRow | undefined): string {
+  if (!row) return "Employee";
+  return [row.first_name, row.last_name].filter(Boolean).join(" ").trim() || row.email || `Employee #${row.id ?? ""}`;
+}
+
 async function buildApartmentSaleReferenceOptions(): Promise<DocumentReferenceOption[]> {
   const [sales, customers, apartments] = await Promise.all([
     db.apartment_sales.orderBy("updated_at").reverse().limit(200).toArray(),
@@ -274,6 +305,16 @@ async function buildRentalReferenceOptions(): Promise<DocumentReferenceOption[]>
     }));
 }
 
+async function buildEmployeeReferenceOptions(): Promise<DocumentReferenceOption[]> {
+  const rows = await db.employees.orderBy("updated_at").reverse().limit(200).toArray();
+  return rows
+    .filter((row) => Number(row.id) > 0)
+    .map((row) => ({
+      id: Number(row.id),
+      label: employeeLabel(row),
+    }));
+}
+
 async function buildLocalReferenceOptions(module: DocumentModuleKey): Promise<DocumentReferenceOption[]> {
   switch (module) {
     case "customer":
@@ -284,6 +325,8 @@ async function buildLocalReferenceOptions(module: DocumentModuleKey): Promise<Do
       return buildApartmentSaleReferenceOptions();
     case "rental":
       return buildRentalReferenceOptions();
+    case "employee":
+      return buildEmployeeReferenceOptions();
     default:
       return [];
   }
@@ -406,19 +449,80 @@ async function uploadDocumentRemote(input: {
 async function resolvePendingDocumentReferenceId(module: DocumentModuleKey, referenceUuid: string): Promise<number> {
   const normalizedUuid = referenceUuid.trim();
   if (!normalizedUuid) return 0;
+  const entityNameByModule: Partial<Record<DocumentModuleKey, string>> = {
+    customer: "customers",
+    apartment: "apartments",
+    apartment_sale: "apartment_sales",
+    rental: "rentals",
+    employee: "employees",
+  };
+  const syncEntity = entityNameByModule[module];
+
+  if (syncEntity) {
+    const pendingOps = await db.sync_queue.where("uuid").equals(normalizedUuid).toArray();
+    const hasPendingCreate = pendingOps.some((item) => item.entity === syncEntity && item.action === "create");
+    if (hasPendingCreate) {
+      return 0;
+    }
+  }
 
   switch (module) {
     case "customer": {
       const customer = await db.customers.get(normalizedUuid);
       return typeof customer?.id === "number" && customer.id > 0 ? customer.id : 0;
     }
+    case "apartment": {
+      const apartment = await db.apartments.get(normalizedUuid);
+      return typeof apartment?.id === "number" && isTrustedApartmentReferenceId(normalizedUuid, apartment.id)
+        ? apartment.id
+        : 0;
+    }
     case "apartment_sale": {
       const sale = await db.apartment_sales.get(normalizedUuid);
       return typeof sale?.id === "number" && sale.id > 0 ? sale.id : 0;
     }
+    case "employee": {
+      const employee = await db.employees.get(normalizedUuid);
+      return typeof employee?.id === "number" && employee.id > 0 ? employee.id : 0;
+    }
     default:
       return 0;
   }
+}
+
+async function ensureResolvedReferenceId(
+  module: DocumentModuleKey,
+  referenceUuid: string,
+  currentReferenceId = 0,
+): Promise<number> {
+  let resolvedReferenceId = Number(currentReferenceId ?? 0);
+  const normalizedReferenceUuid = referenceUuid.trim();
+
+  if (module === "apartment" && normalizedReferenceUuid) {
+    resolvedReferenceId = isTrustedApartmentReferenceId(normalizedReferenceUuid, resolvedReferenceId)
+      ? resolvedReferenceId
+      : 0;
+  }
+
+  if (normalizedReferenceUuid && module === "apartment" && isOnline()) {
+    try {
+      const hydratedApartment = await apartmentPullByUuidToLocal(normalizedReferenceUuid, { silent: true });
+      if (typeof hydratedApartment?.id === "number" && isTrustedApartmentReferenceId(normalizedReferenceUuid, hydratedApartment.id)) {
+        resolvedReferenceId = hydratedApartment.id;
+      }
+    } catch {
+      // Fall back to local resolution below.
+    }
+  }
+
+  if (normalizedReferenceUuid) {
+    const resolvedFromUuid = await resolvePendingDocumentReferenceId(module, normalizedReferenceUuid);
+    if (resolvedFromUuid > 0) {
+      resolvedReferenceId = resolvedFromUuid;
+    }
+  }
+
+  return resolvedReferenceId > 0 ? resolvedReferenceId : 0;
 }
 
 async function syncDocumentCreateOp(op: PendingModuleOpRow): Promise<"synced" | "retry" | "dropped"> {
@@ -437,8 +541,8 @@ async function syncDocumentCreateOp(op: PendingModuleOpRow): Promise<"synced" | 
     return "dropped";
   }
 
-  if (!(referenceId > 0) && referenceUuid) {
-    referenceId = await resolvePendingDocumentReferenceId(moduleKey, referenceUuid);
+  if (referenceUuid) {
+    referenceId = await ensureResolvedReferenceId(moduleKey, referenceUuid, referenceId);
     if (!(referenceId > 0)) {
       return "retry";
     }
@@ -517,6 +621,30 @@ export async function documentsList(params: {
   return documentsListLocal(params);
 }
 
+export async function documentsListByReferenceLocal(input: {
+  module: DocumentModuleKey;
+  referenceId?: number | null;
+  referenceUuid?: string | null;
+}): Promise<SystemDocumentRow[]> {
+  const moduleKey = input.module;
+  const referenceId = Number(input.referenceId ?? 0);
+  const referenceUuid = String(input.referenceUuid ?? "").trim();
+
+  const rowsById =
+    referenceId > 0
+      ? (await db.system_documents.where("reference_id").equals(referenceId).toArray()).filter((row) => row.module === moduleKey)
+      : [];
+  const rowsByUuid =
+    referenceUuid !== ""
+      ? (await db.system_documents.where("reference_uuid").equals(referenceUuid).toArray()).filter((row) => row.module === moduleKey)
+      : [];
+
+  return [...rowsById, ...rowsByUuid]
+    .filter((row, index, rows) => rows.findIndex((candidate) => candidate.id === row.id) === index)
+    .sort(compareDocumentCreatedAt)
+    .map(fromLocalRow);
+}
+
 export async function documentReferenceOptions(module: DocumentModuleKey): Promise<{
   references: DocumentReferenceOption[];
   documentTypes: DocumentTypeOption[];
@@ -553,8 +681,10 @@ export async function documentUpload(input: {
   file: File;
 }): Promise<SystemDocumentRow> {
   let resolvedReferenceId = Number(input.referenceId ?? 0);
-  if (!(resolvedReferenceId > 0) && input.referenceUuid?.trim()) {
-    resolvedReferenceId = await resolvePendingDocumentReferenceId(input.module, input.referenceUuid.trim());
+  const referenceUuid = input.referenceUuid?.trim() ?? "";
+
+  if (referenceUuid) {
+    resolvedReferenceId = await ensureResolvedReferenceId(input.module, referenceUuid, resolvedReferenceId);
   }
   const hasReferenceId = resolvedReferenceId > 0;
 
@@ -588,11 +718,11 @@ export async function documentUpload(input: {
       DOCUMENT_TYPES[input.module]?.find((item) => item.value === input.documentType)?.label ||
       input.documentType,
     reference_id: hasReferenceId ? resolvedReferenceId : 0,
-    reference_uuid: input.referenceUuid?.trim() ? input.referenceUuid.trim() : null,
+    reference_uuid: referenceUuid || null,
     reference_label: input.referenceLabel?.trim()
       ? input.referenceLabel.trim()
       : hasReferenceId
-        ? await buildReferenceLabel(input.module, Number(input.referenceId))
+        ? await buildReferenceLabel(input.module, resolvedReferenceId)
         : "Pending record sync",
     file_name: input.file.name,
     file_path: "",
@@ -616,7 +746,7 @@ export async function documentUpload(input: {
         module: input.module,
         document_type: input.documentType,
         reference_id: hasReferenceId ? resolvedReferenceId : null,
-        reference_uuid: input.referenceUuid?.trim() ? input.referenceUuid.trim() : null,
+        reference_uuid: referenceUuid || null,
         reference_label: tempRow.reference_label,
         file_name: input.file.name,
         file_blob: input.file,

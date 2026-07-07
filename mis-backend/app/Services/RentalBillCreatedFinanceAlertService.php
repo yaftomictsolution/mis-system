@@ -16,7 +16,7 @@ class RentalBillCreatedFinanceAlertService
             ->get()
             ->filter(function (User $user): bool {
                 return
-                    $user->can('installments.pay') ||
+                    $user->can('rental_payments.process') ||
                     $user->can('municipality.record_receipt') ||
                     $user->hasRole('Accountant');
             })

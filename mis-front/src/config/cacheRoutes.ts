@@ -27,8 +27,8 @@ for (const group of NAV_ITEMS) {
       routeMap.set(path, {
         path,
         label: item.label,
-        permission: "permission" in item ? item.permission : undefined,
-        role: "role" in item ? item.role : undefined,
+        permission: ("permission" in item ? item.permission : undefined) as PermissionRequirement | undefined,
+        role: ("role" in item ? item.role : undefined) as RoleRequirement | undefined,
       });
     }
   }
@@ -37,6 +37,7 @@ for (const group of NAV_ITEMS) {
 const EXTRA_CACHE_ROUTES: CacheRouteDefinition[] = [
   { path: "/customers/new", label: "New Customer", permission: "customers.view" },
   { path: "/customers/detail", label: "Customer Detail", permission: "customers.view" },
+  { path: "/project-contracts", label: "Project Contracts", permission: ["projects.view", "accounts.view"] },
   { path: "/account-settings", label: "Account Settings" },
   { path: "/offline", label: "Offline" },
 ];
@@ -56,7 +57,18 @@ const ALL_CACHE_ROUTE_DEFINITIONS = Array.from(routeMap.values());
 
 export function getCacheRoutesForPermissions(permissions: string[] = [], roles: string[] = []): CacheRoute[] {
   return ALL_CACHE_ROUTE_DEFINITIONS
-    .filter((route) => hasAnyPermission(permissions, route.permission) && hasAnyRole(roles, route.role))
+    .filter((route) => {
+      const hasPermissionRule = typeof route.permission !== "undefined";
+      const hasRoleRule = typeof route.role !== "undefined";
+      const matchesPermission = hasAnyPermission(permissions, route.permission);
+      const matchesRole = hasAnyRole(roles, route.role);
+
+      if (hasPermissionRule && hasRoleRule) {
+        return matchesPermission || matchesRole;
+      }
+
+      return matchesPermission && matchesRole;
+    })
     .map(({ path, label }) => ({ path, label }));
 }
 

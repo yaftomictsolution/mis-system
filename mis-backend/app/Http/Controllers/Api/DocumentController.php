@@ -9,6 +9,7 @@ use App\Models\ApartmentSale;
 use App\Models\Customer;
 use App\Models\Document;
 use App\Models\DocumentType;
+use App\Models\Employee;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\UploadedFile;
@@ -26,6 +27,7 @@ class DocumentController extends Controller
         'apartment' => 'Apartment',
         'apartment_sale' => 'Apartment Sale',
         'rental' => 'Rental',
+        'employee' => 'Employee',
     ];
 
     private const DOCUMENT_TYPES = [
@@ -43,11 +45,17 @@ class DocumentController extends Controller
             'deed_document' => 'Deed Document',
             'sale_contract' => 'Sale Contract',
             'sale_receipt' => 'Sale Receipt',
+            'municipality_receipt' => 'Municipality Receipt',
         ],
         'rental' => [
             'rental_contract' => 'Rental Contract',
             'rental_receipt' => 'Rental Receipt',
             'tenant_document' => 'Tenant Document',
+        ],
+        'employee' => [
+            'employee_contract' => 'Employee Contract',
+            'employee_id_document' => 'Employee ID Document',
+            'employee_attachment' => 'Employee Attachment',
         ],
     ];
 
@@ -195,22 +203,59 @@ class DocumentController extends Controller
     /** @return array<int, array{value:string,label:string}> */
     private function documentTypeOptions(string $module, bool $activeOnly = true): array
     {
-        if ($this->documentTypesTableReady()) {
-            $query = DocumentType::query()->where('module', $module)->orderBy('label');
-            if ($activeOnly) {
-                $query->where('is_active', true);
-            }
-
-            return $query->get(['code', 'label'])->map(fn (DocumentType $documentType): array => [
-                'value' => (string) $documentType->code,
-                'label' => (string) $documentType->label,
-            ])->values()->all();
-        }
-
-        return collect(self::DOCUMENT_TYPES[$module] ?? [])->map(fn (string $label, string $value): array => [
+        $defaults = collect(self::DOCUMENT_TYPES[$module] ?? [])->map(fn (string $label, string $value): array => [
             'value' => $value,
             'label' => $label,
         ])->values()->all();
+
+        if (! $this->documentTypesTableReady()) {
+            return $defaults;
+        }
+
+        $databaseRows = DocumentType::query()
+            ->where('module', $module)
+            ->orderBy('label')
+            ->get(['code', 'label', 'is_active']);
+
+        $databaseMap = $databaseRows
+            ->mapWithKeys(fn (DocumentType $documentType): array => [
+                (string) $documentType->code => [
+                    'value' => (string) $documentType->code,
+                    'label' => (string) $documentType->label,
+                    'is_active' => (bool) $documentType->is_active,
+                ],
+            ])
+            ->all();
+
+        $merged = [];
+
+        foreach ($defaults as $default) {
+            $code = (string) $default['value'];
+            $databaseRow = $databaseMap[$code] ?? null;
+            $isActive = $databaseRow['is_active'] ?? true;
+
+            if ($activeOnly && ! $isActive) {
+                continue;
+            }
+
+            $merged[$code] = [
+                'value' => $code,
+                'label' => $databaseRow['label'] ?? $default['label'],
+            ];
+        }
+
+        foreach ($databaseMap as $code => $databaseRow) {
+            if ($activeOnly && ! $databaseRow['is_active']) {
+                continue;
+            }
+
+            $merged[$code] = [
+                'value' => (string) $databaseRow['value'],
+                'label' => (string) $databaseRow['label'],
+            ];
+        }
+
+        return array_values($merged);
     }
 
     private function documentTypesTableReady(): bool
@@ -282,6 +327,17 @@ class DocumentController extends Controller
                 })
                 ->values()
                 ->all(),
+            'employee' => Employee::query()
+                ->orderBy('first_name')
+                ->orderBy('last_name')
+                ->limit(200)
+                ->get(['id', 'first_name', 'last_name', 'email'])
+                ->map(fn (Employee $employee): array => [
+                    'id' => (int) $employee->id,
+                    'label' => $this->employeeLabel($employee),
+                ])
+                ->values()
+                ->all(),
             default => [],
         };
     }
@@ -293,6 +349,7 @@ class DocumentController extends Controller
             'apartment' => Apartment::query()->where('id', $referenceId)->exists(),
             'apartment_sale' => ApartmentSale::query()->where('id', $referenceId)->exists(),
             'rental' => ApartmentRental::query()->where('id', $referenceId)->exists(),
+            'employee' => Employee::query()->where('id', $referenceId)->exists(),
             default => false,
         };
 
@@ -347,6 +404,16 @@ class DocumentController extends Controller
                 });
         }
 
+        $employeeIds = $documents->where('module', 'employee')->pluck('reference_id')->unique()->filter()->all();
+        if (!empty($employeeIds)) {
+            Employee::query()
+                ->whereIn('id', $employeeIds)
+                ->get(['id', 'first_name', 'last_name', 'email'])
+                ->each(function (Employee $employee) use (&$labels): void {
+                    $labels['employee:' . (int) $employee->id] = $this->employeeLabel($employee);
+                });
+        }
+
         return $labels;
     }
 
@@ -389,8 +456,25 @@ class DocumentController extends Controller
             'apartment' => in_array($extension, $imageExtensions, true) ? 'apartment_image' : 'apartment_document',
             'apartment_sale' => 'deed_document',
             'rental' => 'rental_contract',
+            'employee' => 'employee_attachment',
             default => 'document',
         };
+    }
+
+    private function employeeLabel(Employee $employee): string
+    {
+        $name = trim(implode(' ', array_filter([
+            (string) ($employee->first_name ?? ''),
+            (string) ($employee->last_name ?? ''),
+        ])));
+
+        if ($name !== '') {
+            return $name;
+        }
+
+        $email = trim((string) ($employee->email ?? ''));
+
+        return $email !== '' ? $email : ('Employee #' . (int) $employee->id);
     }
 
     private function documentTypeLabel(string $module, string $documentType): string
@@ -428,4 +512,3 @@ class DocumentController extends Controller
         return $this->documentTypeLabelCache[$module];
     }
 }
-

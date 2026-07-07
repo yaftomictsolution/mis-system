@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useSelector } from "react-redux";
 import { db } from "@/db/localDB";
+import { convertCurrencyToUsd, normalizeCurrency } from "@/lib/currency";
 import { api } from "@/lib/api";
 import { subscribeAppEvent } from "@/lib/appEvents";
 import { hasAnyPermission, hasAnyRole } from "@/lib/permissions";
@@ -14,8 +15,16 @@ export type DashboardSummary = {
   soldApartments: number;
   totalCustomers: number;
   totalRevenue: number;
+  totalExpenses: number;
+  netCashflow: number;
   currentMonthRevenue: number;
+  currentMonthExpenses: number;
+  currentMonthNetCashflow: number;
   previousMonthRevenue: number;
+  previousMonthExpenses: number;
+  previousMonthNetCashflow: number;
+  openReceivables: number;
+  openPayables: number;
   pendingApprovals: number;
   overdueInstallments: number;
   overdueAmount: number;
@@ -139,8 +148,16 @@ const EMPTY_SUMMARY: DashboardSummary = {
   soldApartments: 0,
   totalCustomers: 0,
   totalRevenue: 0,
+  totalExpenses: 0,
+  netCashflow: 0,
   currentMonthRevenue: 0,
+  currentMonthExpenses: 0,
+  currentMonthNetCashflow: 0,
   previousMonthRevenue: 0,
+  previousMonthExpenses: 0,
+  previousMonthNetCashflow: 0,
+  openReceivables: 0,
+  openPayables: 0,
   pendingApprovals: 0,
   overdueInstallments: 0,
   overdueAmount: 0,
@@ -275,6 +292,41 @@ function percentWidth(part: number, total: number): string {
 
 function monthKey(date: Date): string {
   return `${date.getUTCFullYear()}-${String(date.getUTCMonth() + 1).padStart(2, "0")}`;
+}
+
+function getLatestUsdToAfnRate(
+  rows: Array<{
+    base_currency?: string | null;
+    quote_currency?: string | null;
+    rate?: number | null;
+    is_active?: boolean | null;
+    effective_date?: number | null;
+    updated_at?: number | null;
+  }>,
+): number | null {
+  const [active] = rows
+    .filter((row) => {
+      const base = String(row.base_currency ?? "").trim().toUpperCase();
+      const quote = String(row.quote_currency ?? "").trim().toUpperCase();
+      return Boolean(row.is_active) && base === "USD" && quote === "AFN";
+    })
+    .sort(
+      (left, right) =>
+        Number(right.effective_date ?? right.updated_at ?? 0) - Number(left.effective_date ?? left.updated_at ?? 0),
+    );
+
+  const rate = Number(active?.rate ?? 0);
+  return Number.isFinite(rate) && rate > 0 ? rate : null;
+}
+
+function amountToUsd(amount: number, currency: string | null | undefined, usdToAfnRate: number | null): number {
+  const converted = convertCurrencyToUsd(Number(amount || 0), normalizeCurrency(currency ?? "USD"), usdToAfnRate);
+  return converted === null ? 0 : Number(converted || 0);
+}
+
+function isFinanceEntryOpen(value: string | null | undefined): boolean {
+  const status = safeStatus(value);
+  return !["paid", "cleared", "cancelled", "closed"].includes(status);
 }
 
 function lastSixMonths(): Array<{ key: string; label: string }> {
@@ -576,8 +628,16 @@ function sanitizeSummary(value: unknown): DashboardSummary {
     soldApartments: toNumber(row.soldApartments),
     totalCustomers: toNumber(row.totalCustomers),
     totalRevenue: toNumber(row.totalRevenue),
+    totalExpenses: toNumber(row.totalExpenses),
+    netCashflow: toNumber(row.netCashflow),
     currentMonthRevenue: toNumber(row.currentMonthRevenue),
+    currentMonthExpenses: toNumber(row.currentMonthExpenses),
+    currentMonthNetCashflow: toNumber(row.currentMonthNetCashflow),
     previousMonthRevenue: toNumber(row.previousMonthRevenue),
+    previousMonthExpenses: toNumber(row.previousMonthExpenses),
+    previousMonthNetCashflow: toNumber(row.previousMonthNetCashflow),
+    openReceivables: toNumber(row.openReceivables),
+    openPayables: toNumber(row.openPayables),
     pendingApprovals: toNumber(row.pendingApprovals),
     overdueInstallments: toNumber(row.overdueInstallments),
     overdueAmount: toNumber(row.overdueAmount),
@@ -741,7 +801,7 @@ async function fetchRemoteSnapshot(): Promise<DashboardSnapshot> {
 }
 
 async function buildLocalSnapshot(roles: string[], permissions: string[]): Promise<DashboardSnapshot> {
-  const [apartments, customers, sales, installments, financials, rentals, notifications] = await Promise.all([
+  const [apartments, customers, sales, installments, financials, rentals, notifications, expenses, receivablePayables, exchangeRates] = await Promise.all([
     db.apartments.toArray(),
     db.customers.toArray(),
     db.apartment_sales.toArray(),
@@ -749,6 +809,9 @@ async function buildLocalSnapshot(roles: string[], permissions: string[]): Promi
     db.apartment_sale_financials.toArray(),
     db.rentals.toArray(),
     db.admin_notifications.toArray(),
+    db.expenses.toArray(),
+    db.receivable_payables.toArray(),
+    db.exchange_rates.toArray(),
   ]);
 
   const customerById = new Map<number, string>();
@@ -789,10 +852,14 @@ async function buildLocalSnapshot(roles: string[], permissions: string[]): Promi
   const currentMonthKey = monthKey(now);
   const previousMonth = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, 1));
   const previousMonthKey = monthKey(previousMonth);
+  const usdToAfnRate = getLatestUsdToAfnRate(exchangeRates);
 
   let totalRevenue = 0;
   let currentMonthRevenue = 0;
   let previousMonthRevenue = 0;
+  let totalExpenses = 0;
+  let currentMonthExpenses = 0;
+  let previousMonthExpenses = 0;
   const salesByMonth = new Map<string, number>();
 
   for (const sale of sales) {
@@ -806,6 +873,30 @@ async function buildLocalSnapshot(roles: string[], permissions: string[]): Promi
     if (key === currentMonthKey) currentMonthRevenue += revenue;
     if (key === previousMonthKey) previousMonthRevenue += revenue;
   }
+
+  for (const expense of expenses) {
+    if (safeStatus(expense.payment_status) === "cancelled") continue;
+    const amountUsd = amountToUsd(Number(expense.amount || 0), expense.currency_code, usdToAfnRate);
+    totalExpenses += amountUsd;
+
+    const expenseTs = timestampOf(Number(expense.expense_date ?? 0));
+    if (!expenseTs) continue;
+    const key = monthKey(new Date(expenseTs));
+    if (key === currentMonthKey) currentMonthExpenses += amountUsd;
+    if (key === previousMonthKey) previousMonthExpenses += amountUsd;
+  }
+
+  const openReceivables = receivablePayables
+    .filter((row) => row.entry_type === "receivable" && isFinanceEntryOpen(row.payment_status))
+    .reduce((sum, row) => sum + amountToUsd(Number(row.amount || 0), row.currency_code, usdToAfnRate), 0);
+
+  const openPayables = receivablePayables
+    .filter((row) => row.entry_type === "payable" && isFinanceEntryOpen(row.payment_status))
+    .reduce((sum, row) => sum + amountToUsd(Number(row.amount || 0), row.currency_code, usdToAfnRate), 0);
+
+  const netCashflow = totalRevenue - totalExpenses;
+  const currentMonthNetCashflow = currentMonthRevenue - currentMonthExpenses;
+  const previousMonthNetCashflow = previousMonthRevenue - previousMonthExpenses;
 
   const overdueRows = installments.filter((row) => installmentIsOverdue(row));
   const overdueAmount = overdueRows.reduce((sum, row) => {
@@ -898,7 +989,7 @@ async function buildLocalSnapshot(roles: string[], permissions: string[]): Promi
         amount,
         date: formatDate(sale.sale_date),
         status: status ? `${status.charAt(0).toUpperCase()}${status.slice(1)}` : "Active",
-        href: sale.uuid ? `/apartment-sales/${sale.uuid}/financial` : "/apartment-sales",
+        href: sale.uuid ? `/apartment-sale-financial?uuid=${encodeURIComponent(sale.uuid)}` : "/apartment-sales",
       };
     });
 
@@ -929,7 +1020,7 @@ async function buildLocalSnapshot(roles: string[], permissions: string[]): Promi
         desc: notification?.title || `Deed approval required for ${apartmentName}`,
         requester: `${customerName} - Sale ${saleId}`,
         time: relativeTime(notification?.created_at ?? sale.updated_at ?? sale.sale_date),
-        href: `/apartment-sales/${sale.uuid}/financial`,
+        href: `/apartment-sale-financial?uuid=${encodeURIComponent(sale.uuid)}`,
         sortTs: timestampOf(notification?.created_at) || timestampOf(sale.updated_at) || timestampOf(sale.sale_date),
       };
     }),
@@ -1053,6 +1144,20 @@ async function buildLocalSnapshot(roles: string[], permissions: string[]): Promi
       width: percentWidth(apartmentStatuses.sold, apartments.length),
     },
     {
+      label: "Open Receivables",
+      value: formatCurrencyFull(openReceivables),
+      color: "text-cyan-600 dark:text-cyan-400",
+      bar: "bg-cyan-500",
+      width: percentWidth(openReceivables, Math.max(openReceivables + openPayables, 1)),
+    },
+    {
+      label: "Open Payables",
+      value: formatCurrencyFull(openPayables),
+      color: "text-rose-600 dark:text-rose-400",
+      bar: "bg-rose-500",
+      width: percentWidth(openPayables, Math.max(openReceivables + openPayables, 1)),
+    },
+    {
       label: "Overdue Rate",
       value: `${percentage(overdueRows.length, installments.length)}%`,
       color: "text-amber-600 dark:text-amber-400",
@@ -1074,8 +1179,16 @@ async function buildLocalSnapshot(roles: string[], permissions: string[]): Promi
     soldApartments: apartmentStatuses.sold,
     totalCustomers: customers.length,
     totalRevenue,
+    totalExpenses,
+    netCashflow,
     currentMonthRevenue,
+    currentMonthExpenses,
+    currentMonthNetCashflow,
     previousMonthRevenue,
+    previousMonthExpenses,
+    previousMonthNetCashflow,
+    openReceivables,
+    openPayables,
     pendingApprovals: pendingSaleApprovals.length + pendingApprovalSales.length,
     overdueInstallments: overdueRows.length,
     overdueAmount,
@@ -1217,6 +1330,9 @@ export function useDashboardData(): DashboardData {
     const unsubscribeAssetRequests = subscribeAppEvent("asset-requests:changed", () => {
       runRefresh({ force: isOnline(), silent: true, preferLocal: true });
     });
+    const unsubscribeFinanceOps = subscribeAppEvent("finance-ops:changed", () => {
+      runRefresh({ force: isOnline(), silent: true, preferLocal: true });
+    });
 
     const onSyncComplete = (event: Event) => {
       const detail = (event as CustomEvent<{ syncedAny?: boolean }>).detail;
@@ -1247,6 +1363,7 @@ export function useDashboardData(): DashboardData {
       unsubscribeRentals();
       unsubscribeNotifications();
       unsubscribeAssetRequests();
+      unsubscribeFinanceOps();
       window.removeEventListener("sync:complete", onSyncComplete as EventListener);
       window.removeEventListener("online", onOnline);
       document.removeEventListener("visibilitychange", onVisible);

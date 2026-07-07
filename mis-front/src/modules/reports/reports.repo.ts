@@ -1,8 +1,8 @@
 "use client";
 
-import { db, type AccountTransactionRow, type InstallmentRow } from "@/db/localDB";
+import { db, type AccountTransactionRow, type ExchangeRateRow, type InstallmentRow } from "@/db/localDB";
 import { REPORT_DEFINITION_MAP } from "@/config/report-nav";
-import { formatMoney, normalizeCurrency } from "@/lib/currency";
+import { convertCurrencyToUsd, formatMoney, normalizeCurrency } from "@/lib/currency";
 import { apartmentsPullToLocal } from "@/modules/apartments/apartments.repo";
 import { apartmentSalePullToLocal } from "@/modules/apartment-sales/apartment-sales.repo";
 import { accountsPullToLocal, accountTransactionsPullToLocal } from "@/modules/accounts/accounts.repo";
@@ -26,6 +26,10 @@ import {
   salaryPaymentsPullToLocal,
 } from "@/modules/payroll/payroll.repo";
 import { projectsPullToLocal } from "@/modules/projects/projects.repo";
+import {
+  projectContractPaymentsPullToLocal,
+  projectContractsPullToLocal,
+} from "@/modules/project-contracts/project-contracts.repo";
 import { purchaseRequestsPullToLocal } from "@/modules/purchase-requests/purchase-requests.repo";
 import {
   rentalPaymentsPullToLocal,
@@ -81,6 +85,27 @@ function transactionUsdAmount(row: AccountTransactionRow): number {
     return Number(row.amount || 0);
   }
   return 0;
+}
+
+function getLatestUsdToAfnRate(rows: ExchangeRateRow[]): number | null {
+  const [active] = rows
+    .filter((row) => {
+      const base = String(row.base_currency ?? "").trim().toUpperCase();
+      const quote = String(row.quote_currency ?? "").trim().toUpperCase();
+      return row.is_active && base === "USD" && quote === "AFN";
+    })
+    .sort(
+      (left, right) =>
+        Number(right.effective_date ?? right.updated_at ?? 0) - Number(left.effective_date ?? left.updated_at ?? 0)
+    );
+
+  const rate = Number(active?.rate ?? 0);
+  return Number.isFinite(rate) && rate > 0 ? rate : null;
+}
+
+function amountUsdFromCurrency(amount: number, currency: string | null | undefined, usdToAfnRate: number | null): number {
+  const converted = convertCurrencyToUsd(Number(amount || 0), normalizeCurrency(currency ?? "USD"), usdToAfnRate);
+  return converted === null ? 0 : Number(converted || 0);
 }
 
 type BusinessFlowKind = "revenue" | "cost";
@@ -266,6 +291,16 @@ export async function refreshReportBundleSources(key: ReportKey): Promise<Report
         { label: "employees", run: () => employeePullToLocal() }
       );
       break;
+    case "project-contracts":
+      tasks.push(
+        { label: "projects", run: () => projectsPullToLocal() },
+        { label: "project-contracts", run: () => projectContractsPullToLocal() },
+        { label: "project-contract-payments", run: () => projectContractPaymentsPullToLocal() },
+        { label: "vendors", run: () => vendorsPullToLocal() },
+        { label: "accounts", run: () => accountsPullToLocal() },
+        { label: "account-transactions", run: () => accountTransactionsPullToLocal() }
+      );
+      break;
     case "inventory":
       tasks.push(
         { label: "stock-movements", run: () => stockMovementsPullToLocal() },
@@ -326,6 +361,7 @@ async function buildApartmentsReport(filters: ReportFilters): Promise<ReportBund
   const rows = apartments
     .map((row) => ({
       id: row.uuid,
+      project_name: row.project_name || row.project_location || "-",
       apartment_code: row.apartment_code,
       block_number: row.block_number,
       unit_number: row.unit_number,
@@ -338,6 +374,7 @@ async function buildApartmentsReport(filters: ReportFilters): Promise<ReportBund
     }))
     .filter((row) =>
       matchesSearch(row, filters.search, [
+        "project_name",
         "apartment_code",
         "block_number",
         "unit_number",
@@ -380,10 +417,11 @@ async function buildApartmentsReport(filters: ReportFilters): Promise<ReportBund
       subtitle: "Filtered apartment rows cached on this device.",
       rows,
       pageSize: DEFAULT_TABLE_PAGE_SIZE,
-      searchKeys: ["apartment_code", "block_number", "unit_number", "usage_type", "status"],
+      searchKeys: ["project_name", "apartment_code", "block_number", "unit_number", "usage_type", "status"],
       columns: [
+        { key: "project_name", label: "Project" },
         { key: "apartment_code", label: "Apartment" },
-        { key: "block_number", label: "Block" },
+        { key: "block_number", label: "Building" },
         { key: "unit_number", label: "Unit" },
         { key: "usage_type", label: "Usage Type" },
         { key: "status", label: "Status", kind: "status" },
@@ -965,10 +1003,17 @@ async function buildPayrollReport(filters: ReportFilters): Promise<ReportBundle>
 }
 
 async function buildAccountsReport(filters: ReportFilters): Promise<ReportBundle> {
-  const [accounts, transactions] = await Promise.all([db.accounts.toArray(), db.account_transactions.toArray()]);
+  const [accounts, transactions, expenses, receivablePayables, exchangeRates] = await Promise.all([
+    db.accounts.toArray(),
+    db.account_transactions.toArray(),
+    db.expenses.toArray(),
+    db.receivable_payables.toArray(),
+    db.exchange_rates.toArray(),
+  ]);
   const fromTs = parseDateInputStart(filters.fromDate);
   const toTs = parseDateInputEnd(filters.toDate);
   const selectedAccountUuid = filters.accountUuid.trim();
+  const usdToAfnRate = getLatestUsdToAfnRate(exchangeRates);
 
   const transactionsByAccountId = new Map<number, AccountTransactionRow[]>();
   for (const row of transactions) {
@@ -1054,14 +1099,77 @@ async function buildAccountsReport(filters: ReportFilters): Promise<ReportBundle
     }))
     .filter((row) => row.business_flow !== null);
 
+  const filteredExpenses = expenses
+    .filter((row) => matchesDateRange(row.expense_date ?? row.created_at ?? row.updated_at, filters))
+    .map((row) => ({
+      id: row.uuid,
+      expense_date: row.expense_date ?? row.created_at ?? row.updated_at,
+      expense_number: row.expense_number || row.uuid.slice(0, 8).toUpperCase(),
+      expense_category_name: row.expense_category_name || "Uncategorized",
+      expense_description: row.expense_description || "-",
+      money_recipient: row.money_recipient || "-",
+      amount: Number(row.amount || 0),
+      currency_code: row.currency_code || "USD",
+      amount_usd: amountUsdFromCurrency(Number(row.amount || 0), row.currency_code, usdToAfnRate),
+      payment_status: statusText(row.payment_status),
+      attachments_count: Array.isArray(row.attachments) ? row.attachments.length : 0,
+    }))
+    .filter((row) =>
+      matchesSearch(
+        row,
+        filters.search,
+        ["expense_number", "expense_category_name", "expense_description", "money_recipient", "payment_status"]
+      )
+    );
+
+  const filteredReceivablePayables = receivablePayables
+    .filter((row) => matchesDateRange(row.due_date ?? row.created_at ?? row.updated_at, filters))
+    .map((row) => ({
+      id: row.uuid,
+      entry_number: row.entry_number || row.uuid.slice(0, 8).toUpperCase(),
+      entry_type: humanize(row.entry_type),
+      person_company_name: row.person_company_name || "-",
+      amount: Number(row.amount || 0),
+      currency_code: row.currency_code || "USD",
+      due_date: row.due_date ?? row.created_at ?? row.updated_at,
+      payment_status: statusText(row.payment_status),
+      notes: row.notes || "-",
+    }))
+    .filter((row) =>
+      matchesSearch(
+        row,
+        filters.search,
+        ["entry_number", "entry_type", "person_company_name", "payment_status", "notes"]
+      )
+    );
+
+  const profitabilityRows = [
+    ...profitabilityTransactions,
+    ...filteredExpenses.map((row) => ({
+      id: row.id,
+      transaction_date: row.expense_date,
+      account_name: "Expense Register",
+      module: "Expenses",
+      direction: "Out",
+      amount: row.amount,
+      amount_currency: row.currency_code,
+      amount_usd: row.amount_usd,
+      reference_type: "expense",
+      status_key: "recorded",
+      status: row.payment_status,
+      description: `${row.expense_category_name} - ${row.money_recipient}`,
+      business_flow: "cost" as const,
+    })),
+  ];
+
   const totalRevenueUsd = round2(
-    profitabilityTransactions.reduce(
+    profitabilityRows.reduce(
       (total, row) => total + (row.business_flow === "revenue" ? Number(row.amount_usd || 0) : 0),
       0
     )
   );
   const totalCostUsd = round2(
-    profitabilityTransactions.reduce(
+    profitabilityRows.reduce(
       (total, row) => total + (row.business_flow === "cost" ? Number(row.amount_usd || 0) : 0),
       0
     )
@@ -1079,7 +1187,7 @@ async function buildAccountsReport(filters: ReportFilters): Promise<ReportBundle
       id: "cost",
       metric: "Total Cost",
       amount_usd: totalCostUsd,
-      source: "Payroll, purchase payments, and municipality payments",
+      source: "Payroll, purchase payments, municipality payments, and recorded expenses including contractor payments",
     },
     {
       id: "profit",
@@ -1217,7 +1325,7 @@ async function buildAccountsReport(filters: ReportFilters): Promise<ReportBundle
       {
         label: "Total Cost",
         value: money(totalCostUsd),
-        hint: "Posted payroll, purchase, and municipality cash paid in the selected period",
+        hint: "Posted payroll, purchase, municipality, and recorded expense cash, including contractor payments",
         tone: "amber",
       },
       {
@@ -1231,7 +1339,7 @@ async function buildAccountsReport(filters: ReportFilters): Promise<ReportBundle
       {
         key: "account-profitability-summary",
         title: "Revenue, Cost, and Profit Summary",
-        subtitle: "Cash-based USD totals for the selected period using posted business transactions only.",
+        subtitle: "Cash-based USD totals for the selected period using posted business transactions and recorded expenses.",
         rows: profitabilitySummaryRows,
         pageSize: 3,
         columns: [
@@ -1273,6 +1381,39 @@ async function buildAccountsReport(filters: ReportFilters): Promise<ReportBundle
           { key: "status", label: "Status", kind: "status" },
         ],
       },
+      {
+        key: "expense-register",
+        title: "Expense Register",
+        subtitle: "Offline-first expense entries that contribute directly to outcome and profitability.",
+        rows: filteredExpenses,
+        pageSize: DEFAULT_TABLE_PAGE_SIZE,
+        searchKeys: ["expense_number", "expense_category_name", "expense_description", "money_recipient", "payment_status"],
+        columns: [
+          { key: "expense_date", label: "Date", kind: "date" },
+          { key: "expense_number", label: "Expense Number" },
+          { key: "expense_category_name", label: "Expense Type" },
+          { key: "money_recipient", label: "Money Recipient" },
+          { key: "amount", label: "Amount", kind: "money", currencyKey: "currency_code" },
+          { key: "payment_status", label: "Status", kind: "status" },
+          { key: "attachments_count", label: "Attachments", kind: "number" },
+        ],
+      },
+      {
+        key: "receivable-payable-register",
+        title: "Receivables & Payables",
+        subtitle: "Due items captured in the offline-first finance register for follow-up and cash planning.",
+        rows: filteredReceivablePayables,
+        pageSize: DEFAULT_TABLE_PAGE_SIZE,
+        searchKeys: ["entry_number", "entry_type", "person_company_name", "payment_status", "notes"],
+        columns: [
+          { key: "entry_number", label: "Entry Number" },
+          { key: "entry_type", label: "Type" },
+          { key: "person_company_name", label: "Person / Company" },
+          { key: "amount", label: "Amount", kind: "money", currencyKey: "currency_code" },
+          { key: "due_date", label: "Due Date", kind: "date" },
+          { key: "payment_status", label: "Payment Status", kind: "status" },
+        ],
+      },
     ],
     charts: [
       {
@@ -1301,7 +1442,7 @@ async function buildAccountsReport(filters: ReportFilters): Promise<ReportBundle
         subtitle: "Profit is calculated as revenue minus cost for each month.",
         type: "line",
         categoryKey: "label",
-        data: buildMonthlySeries(profitabilityTransactions, {
+        data: buildMonthlySeries(profitabilityRows, {
           getTimestamp: (row) => Number(row.transaction_date || 0),
           reducers: {
             revenue: (current, row) =>
@@ -1374,6 +1515,17 @@ async function buildAccountsReport(filters: ReportFilters): Promise<ReportBundle
 
 async function buildProjectsReport(filters: ReportFilters): Promise<ReportBundle> {
   const projects = (await db.projects.toArray()).filter((row) => matchesDateRange(row.start_date ?? row.updated_at, filters));
+  const projectContracts = await db.project_contracts.toArray();
+  const contractsByProjectId = new Map<number, typeof projectContracts>();
+
+  for (const contract of projectContracts) {
+    const projectId = Number(contract.project_id || 0);
+    if (!projectId) continue;
+    const current = contractsByProjectId.get(projectId) ?? [];
+    current.push(contract);
+    contractsByProjectId.set(projectId, current);
+  }
+
   const rows = projects
     .map((row) => {
       const assignedCount = Array.isArray(row.assigned_employees)
@@ -1381,6 +1533,7 @@ async function buildProjectsReport(filters: ReportFilters): Promise<ReportBundle
         : Array.isArray(row.assigned_employee_ids)
           ? row.assigned_employee_ids.length
           : 0;
+      const contracts = contractsByProjectId.get(Number(row.id || 0)) ?? [];
 
       return {
         id: row.uuid,
@@ -1389,6 +1542,11 @@ async function buildProjectsReport(filters: ReportFilters): Promise<ReportBundle
         location: row.location || "-",
         status: statusText(row.status),
         assigned_count: assignedCount,
+        contract_count: contracts.length,
+        contract_value: round2(contracts.reduce((total, contract) => total + Number(contract.contract_amount || 0), 0)),
+        contract_paid: round2(contracts.reduce((total, contract) => total + Number(contract.paid_amount || 0), 0)),
+        contract_payable: round2(contracts.reduce((total, contract) => total + Number(contract.payable_amount || 0), 0)),
+        contract_currency: contracts[0]?.currency_code || "USD",
         start_date: row.start_date ?? row.updated_at,
         end_date: row.end_date ?? null,
         updated_at: row.updated_at,
@@ -1398,12 +1556,32 @@ async function buildProjectsReport(filters: ReportFilters): Promise<ReportBundle
       matchesSearch(row, filters.search, ["project_name", "project_manager_name", "location", "status"])
     );
 
+  const projectContractRows = rows.flatMap((row) => {
+    const projectId = projects.find((project) => project.uuid === row.id)?.id ?? 0;
+    return (contractsByProjectId.get(Number(projectId)) ?? []).map((contract) => ({
+      amount: Number(contract.contract_amount || 0),
+      currency: contract.currency_code || "USD",
+      paid: Number(contract.paid_amount || 0),
+      payable: Number(contract.payable_amount || 0),
+    }));
+  });
+
   return finalizeBundle("projects", filters, {
     metrics: [
       { label: "Projects", value: compactNumber(rows.length), tone: "blue" },
       { label: "Active", value: compactNumber(rows.filter((row) => row.status === "Active").length), tone: "emerald" },
       { label: "Completed", value: compactNumber(rows.filter((row) => row.status === "Completed").length), tone: "amber" },
       { label: "Assigned Employees", value: compactNumber(sumRows(rows, (row) => Number(row.assigned_count || 0))), tone: "rose" },
+      {
+        label: "Contract Value",
+        value: summarizeCurrencyTotals(projectContractRows.map((row) => ({ amount: row.amount, currency: row.currency }))),
+        tone: "blue",
+      },
+      {
+        label: "Contract Payable",
+        value: summarizeCurrencyTotals(projectContractRows.map((row) => ({ amount: row.payable, currency: row.currency }))),
+        tone: "amber",
+      },
     ],
     charts: [
       {
@@ -1427,10 +1605,23 @@ async function buildProjectsReport(filters: ReportFilters): Promise<ReportBundle
         }),
         series: [{ key: "starts", label: "Project Starts", color: "#8b5cf6" }],
       },
+      {
+        key: "projects-contract-value",
+        title: "Contract Value By Project",
+        subtitle: "Contractor and subcontractor cost exposure linked to each project.",
+        type: "bar",
+        categoryKey: "label",
+        data: buildBreakdownSeries(rows, {
+          getLabel: (row) => String(row.project_name),
+          getValue: (row) => Number(row.contract_value || 0),
+          limit: 8,
+        }),
+        series: [{ key: "value", label: "Contract Value", color: "#f59e0b" }],
+      },
     ],
     table: {
       title: "Projects",
-      subtitle: "Project timelines, ownership, and assignment coverage.",
+      subtitle: "Project timelines, ownership, assignment coverage, and contractor financial exposure.",
       rows,
       pageSize: DEFAULT_TABLE_PAGE_SIZE,
       searchKeys: ["project_name", "project_manager_name", "location", "status"],
@@ -1439,9 +1630,196 @@ async function buildProjectsReport(filters: ReportFilters): Promise<ReportBundle
         { key: "project_manager_name", label: "Project Manager" },
         { key: "location", label: "Location" },
         { key: "assigned_count", label: "Assigned", kind: "number" },
+        { key: "contract_count", label: "Contracts", kind: "number" },
+        { key: "contract_value", label: "Contract Value", kind: "money", currencyKey: "contract_currency" },
+        { key: "contract_paid", label: "Contract Paid", kind: "money", currencyKey: "contract_currency" },
+        { key: "contract_payable", label: "Contract Payable", kind: "money", currencyKey: "contract_currency" },
         { key: "status", label: "Status", kind: "status" },
         { key: "start_date", label: "Start Date", kind: "date" },
         { key: "end_date", label: "End Date", kind: "date" },
+      ],
+    },
+  });
+}
+
+async function buildProjectContractsReport(filters: ReportFilters): Promise<ReportBundle> {
+  const contractRows = (await db.project_contracts.toArray())
+    .filter((row) => matchesDateRange(row.start_date ?? row.updated_at, filters))
+    .map((row) => ({
+      id: row.uuid,
+      contract_number: row.contract_number,
+      contract_role: humanize(row.contract_role),
+      parent_contract_number: row.parent_contract_number || "-",
+      contractor_name: row.contractor_name || "-",
+      project_name: row.project_name || "-",
+      township_name: row.township_name || "-",
+      apartment_code: row.apartment_code || "-",
+      scope_type: humanize(row.scope_type),
+      scope_description: row.scope_description || "-",
+      contract_amount: Number(row.contract_amount || 0),
+      paid_amount: Number(row.paid_amount || 0),
+      payable_amount: Number(row.payable_amount || 0),
+      currency_code: row.currency_code || "USD",
+      progress_percent: Number(row.progress_percent || 0),
+      retention_percent: Number(row.retention_percent || 0),
+      advance_amount: Number(row.advance_amount || 0),
+      status: statusText(row.status),
+      start_date: row.start_date ?? row.updated_at,
+      end_date: row.end_date ?? null,
+      updated_at: row.updated_at,
+    }))
+    .filter((row) =>
+      matchesSearch(row, filters.search, [
+        "contract_number",
+        "contract_role",
+        "parent_contract_number",
+        "contractor_name",
+        "project_name",
+        "township_name",
+        "apartment_code",
+        "scope_type",
+        "scope_description",
+        "status",
+      ])
+    );
+
+  const visibleContractIds = new Set(contractRows.map((row) => row.id));
+  const paymentRows = (await db.project_contract_payments.toArray())
+    .filter((row) => visibleContractIds.has(row.contract_uuid))
+    .filter((row) => matchesDateRange(row.payment_date ?? row.updated_at, filters))
+    .map((row) => ({
+      id: row.uuid,
+      payment_number: row.payment_number,
+      contract_number: row.contract_number || "-",
+      contractor_name: row.contractor_name || "-",
+      project_name: row.project_name || "-",
+      account_name: row.account_name || "-",
+      payment_method: row.payment_method || "-",
+      amount: Number(row.amount || 0),
+      currency_code: row.currency_code || "USD",
+      payment_date: row.payment_date ?? row.updated_at,
+      status: statusText(row.status),
+      notes: row.notes || "-",
+    }))
+    .filter((row) =>
+      matchesSearch(row, filters.search, [
+        "payment_number",
+        "contract_number",
+        "contractor_name",
+        "project_name",
+        "account_name",
+        "payment_method",
+        "status",
+        "notes",
+      ])
+    );
+
+  return finalizeBundle("project-contracts", filters, {
+    metrics: [
+      { label: "Contracts", value: compactNumber(contractRows.length), tone: "blue" },
+      {
+        label: "Contract Value",
+        value: summarizeCurrencyTotals(contractRows.map((row) => ({ amount: row.contract_amount, currency: row.currency_code }))),
+        tone: "emerald",
+      },
+      {
+        label: "Paid To Contractors",
+        value: summarizeCurrencyTotals(contractRows.map((row) => ({ amount: row.paid_amount, currency: row.currency_code }))),
+        tone: "blue",
+      },
+      {
+        label: "Remaining Payable",
+        value: summarizeCurrencyTotals(contractRows.map((row) => ({ amount: row.payable_amount, currency: row.currency_code }))),
+        tone: "amber",
+      },
+    ],
+    sections: [
+      {
+        key: "project-contract-payments",
+        title: "Contractor Payment Ledger",
+        subtitle: "Posted contractor payments that create account outflows, contractor expenses, and payable reductions.",
+        rows: paymentRows,
+        pageSize: DEFAULT_TABLE_PAGE_SIZE,
+        searchKeys: ["payment_number", "contract_number", "contractor_name", "project_name", "account_name", "status"],
+        columns: [
+          { key: "payment_number", label: "Payment No." },
+          { key: "contract_number", label: "Contract No." },
+          { key: "contractor_name", label: "Contractor" },
+          { key: "project_name", label: "Project" },
+          { key: "account_name", label: "Account" },
+          { key: "amount", label: "Amount", kind: "money", currencyKey: "currency_code" },
+          { key: "status", label: "Status", kind: "status" },
+          { key: "payment_date", label: "Payment Date", kind: "date" },
+        ],
+      },
+    ],
+    charts: [
+      {
+        key: "project-contract-status",
+        title: "Contract Status",
+        subtitle: "Draft, active, paused, completed, and terminated contract mix.",
+        type: "pie",
+        categoryKey: "label",
+        data: buildBreakdownSeries(contractRows, { getLabel: (row) => String(row.status), limit: 8 }),
+        series: [{ key: "value", label: "Contracts", color: "#f59e0b" }],
+      },
+      {
+        key: "project-contract-value",
+        title: "Contract Value By Project",
+        subtitle: "Contractor/subcontractor value grouped by project.",
+        type: "bar",
+        categoryKey: "label",
+        data: buildBreakdownSeries(contractRows, {
+          getLabel: (row) => String(row.project_name),
+          getValue: (row) => Number(row.contract_amount || 0),
+          limit: 8,
+        }),
+        series: [{ key: "value", label: "Contract Value", color: "#d97706" }],
+      },
+      {
+        key: "project-contract-payments",
+        title: "Monthly Contractor Payments",
+        subtitle: "Posted payments by month for the filtered contracts.",
+        type: "line",
+        categoryKey: "label",
+        data: buildMonthlySeries(paymentRows, {
+          getTimestamp: (row) => Number(row.payment_date || 0),
+          reducers: { paid: (current, row) => round2(current + Number(row.amount || 0)) },
+        }),
+        series: [{ key: "paid", label: "Paid", color: "#10b981" }],
+      },
+    ],
+    table: {
+      title: "Project Contracts",
+      subtitle: "Contractor and subcontractor scope, progress, value, payment, and payable status.",
+      rows: contractRows,
+      pageSize: DEFAULT_TABLE_PAGE_SIZE,
+      searchKeys: [
+        "contract_number",
+        "contract_role",
+        "parent_contract_number",
+        "contractor_name",
+        "project_name",
+        "township_name",
+        "apartment_code",
+        "scope_type",
+        "scope_description",
+        "status",
+      ],
+      columns: [
+        { key: "contract_number", label: "Contract No." },
+        { key: "contractor_name", label: "Contractor" },
+        { key: "contract_role", label: "Role", kind: "status" },
+        { key: "project_name", label: "Project" },
+        { key: "township_name", label: "Township" },
+        { key: "apartment_code", label: "Apartment" },
+        { key: "scope_type", label: "Scope", kind: "status" },
+        { key: "contract_amount", label: "Contract Value", kind: "money", currencyKey: "currency_code" },
+        { key: "paid_amount", label: "Paid", kind: "money", currencyKey: "currency_code" },
+        { key: "payable_amount", label: "Payable", kind: "money", currencyKey: "currency_code" },
+        { key: "progress_percent", label: "Progress %", kind: "number" },
+        { key: "status", label: "Status", kind: "status" },
+        { key: "start_date", label: "Start Date", kind: "date" },
       ],
     },
   });
@@ -1932,6 +2310,8 @@ export async function loadReportBundle(key: ReportKey, filters: ReportFilters): 
       return buildAccountsReport(filters);
     case "projects":
       return buildProjectsReport(filters);
+    case "project-contracts":
+      return buildProjectContractsReport(filters);
     case "inventory":
       return buildInventoryReport(filters);
     case "material-requests":

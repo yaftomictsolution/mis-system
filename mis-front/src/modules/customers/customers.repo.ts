@@ -1,4 +1,4 @@
-import { db, type CustomerRow } from "@/db/localDB";
+import { db, type CustomerRow, type SystemDocumentLocalRow } from "@/db/localDB";
 import { api } from "@/lib/api";
 import { notifyError, notifyInfo, notifySuccess } from "@/lib/notify";
 import { getOfflineModuleRetentionDays } from "@/modules/offline-policy/offline-policy.repo";
@@ -21,6 +21,12 @@ const CURSOR_KEY = "customers_sync_cursor";
 const CLEANUP_KEY = "customers_last_cleanup_ms";
 const IMAGE_BACKFILL_KEY = "customers_image_backfill_v1";
 const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const CUSTOMER_DOCUMENT_TYPE_LABELS: Record<string, string> = {
+  customer_attachment: "Customer Attachment",
+  customer_deed_document: "Customer Deed Document",
+  customer_image: "Customer Image",
+  customer_representative_image: "Customer Representative Image",
+};
 
 type Obj = Record<string, unknown>;
 type CustomerMutationPayload = {
@@ -105,6 +111,20 @@ function toTs(v: unknown): number {
   return Number.isFinite(d) ? d : Date.now();
 }
 
+function deriveIdFromUuid(uuid: string): number {
+  let hash = 0;
+  for (let index = 0; index < uuid.length; index += 1) {
+    hash = (hash * 31 + uuid.charCodeAt(index)) >>> 0;
+  }
+  return hash || 1;
+}
+
+function toRowId(v: unknown, uuid: string): number {
+  const n = Number(v);
+  if (Number.isFinite(n) && n > 0) return Math.trunc(n);
+  return deriveIdFromUuid(uuid);
+}
+
 function trimOrNull(v: unknown, max = 255): string | null {
   if (typeof v !== "string") return null;
   const t = v.trim();
@@ -131,6 +151,118 @@ function toCustomerImageThumb(v: unknown): string | null {
   if (typeof v !== "string") return null;
   const thumb = v.trim();
   return thumb || null;
+}
+
+function humanizeToken(value: string): string {
+  return value
+    .split("_")
+    .filter(Boolean)
+    .map((part) => part.charAt(0).toUpperCase() + part.slice(1))
+    .join(" ");
+}
+
+function customerDocumentTypeLabel(value: string): string {
+  const normalized = value.trim().toLowerCase();
+  return CUSTOMER_DOCUMENT_TYPE_LABELS[normalized] ?? humanizeToken(normalized || "customer_attachment");
+}
+
+function customerReferenceLabel(row: Pick<CustomerRow, "name" | "phone">): string {
+  return `${row.name} (${row.phone || "-"})`;
+}
+
+function inferCustomerDocumentType(documentType: string, filePath: string, fileUrl: string): string {
+  const normalized = documentType.trim().toLowerCase();
+  if (normalized) return normalized;
+
+  const source = `${filePath} ${fileUrl}`.toLowerCase();
+  return /\.(jpg|jpeg|png|webp|gif|bmp|svg)(\?|$)/i.test(source)
+    ? "customer_image"
+    : "customer_attachment";
+}
+
+function deriveCustomerDocumentFileName(filePath: string, fileUrl: string, fallbackType: string): string {
+  const source = (filePath || fileUrl || "").trim();
+  if (source) {
+    const clean = source.split("?")[0] ?? source;
+    const segment = clean.split("/").pop() ?? "";
+    if (segment.trim()) {
+      try {
+        return decodeURIComponent(segment.trim());
+      } catch {
+        return segment.trim();
+      }
+    }
+  }
+
+  return `${fallbackType || "attachment"}.file`;
+}
+
+async function syncCustomerDocumentsFromPayload(input: unknown, customer: CustomerRow): Promise<void> {
+  const root = obj(input);
+  const documents = Array.isArray(root.documents) ? root.documents : [];
+  const referenceId = Number(customer.id ?? 0);
+  const referenceUuid = customer.uuid?.trim() ?? "";
+  const referenceLabel = customerReferenceLabel(customer);
+  const updatedAt = Date.now();
+
+  const nextRows: SystemDocumentLocalRow[] = [];
+
+  documents.forEach((item) => {
+    const row = obj(item);
+    const id = Number(row.id ?? 0);
+    if (!(id > 0)) return;
+
+    const filePath = String(row.file_path ?? "").trim();
+    const fileUrl = String(row.file_url ?? "").trim();
+    const documentType = inferCustomerDocumentType(String(row.document_type ?? ""), filePath, fileUrl);
+    const downloadUrl = String(row.download_url ?? row.file_url ?? "").trim() || fileUrl;
+
+    nextRows.push({
+      id,
+      module: "customer",
+      module_label: "Customer",
+      document_type: documentType,
+      document_type_label: customerDocumentTypeLabel(documentType),
+      reference_id: Number(row.reference_id ?? referenceId),
+      reference_uuid: referenceUuid || null,
+      reference_label: referenceLabel,
+      file_name: deriveCustomerDocumentFileName(filePath, fileUrl || downloadUrl, documentType),
+      file_path: filePath,
+      file_url: fileUrl || downloadUrl,
+      download_url: downloadUrl || fileUrl,
+      expiry_date: row.expiry_date ? String(row.expiry_date) : null,
+      created_at: row.created_at ? String(row.created_at) : null,
+      updated_at: Number.isFinite(Number(row.updated_at)) ? Number(row.updated_at) : updatedAt,
+      local_only: false,
+      local_blob: null,
+      awaiting_reference_sync: false,
+    });
+  });
+
+  await db.transaction("rw", db.system_documents, async () => {
+    const rowsById =
+      referenceId > 0
+        ? (await db.system_documents.where("reference_id").equals(referenceId).toArray()).filter((row) => row.module === "customer")
+        : [];
+    const rowsByUuid =
+      referenceUuid !== ""
+        ? (await db.system_documents.where("reference_uuid").equals(referenceUuid).toArray()).filter((row) => row.module === "customer")
+        : [];
+
+    const existing = [...rowsById, ...rowsByUuid].filter(
+      (row, index, rows) => rows.findIndex((candidate) => candidate.id === row.id) === index
+    );
+    const incomingIds = new Set(nextRows.map((row) => row.id));
+    const staleIds = existing.filter((row) => !row.local_only && !incomingIds.has(row.id)).map((row) => row.id);
+
+    if (staleIds.length > 0) {
+      await db.system_documents.bulkDelete(staleIds);
+    }
+
+    if (nextRows.length > 0) {
+      await db.system_documents.bulkPut(nextRows);
+    }
+  });
 }
 
 function firstCustomerDocumentUrl(input: unknown, documentTypes: string[]): string | null {
@@ -164,11 +296,11 @@ function firstCustomerDocumentUrl(input: unknown, documentTypes: string[]): stri
 
 function sanitizeCustomer(input: unknown): CustomerRow {
   const r = obj(input);
-  const rawId = Number(r.id);
+  const uuid = String(r.uuid ?? "");
 
   return {
-    id: Number.isFinite(rawId) && rawId > 0 ? Math.trunc(rawId) : undefined,
-    uuid: String(r.uuid ?? ""),
+    id: toRowId(r.id, uuid),
+    uuid,
     name: String(r.name ?? "").trim().slice(0, 255),
     fname: trimOrNull(r.fname, 255),
     gname: trimOrNull(r.gname, 255),
@@ -519,14 +651,15 @@ export async function customersPullToLocal(): Promise<{ pulled: number }> {
       await removeQueuedOpsForEntityUuids("customers", deletedUuids);
     }
 
-    const nextRows = parsed.list
+    const nextEntries = parsed.list
       .filter((item) => !isDeletedRecord(item))
-      .map(sanitizeCustomer)
-      .filter((r) => r.uuid && r.name && r.phone);
+      .map((item) => ({ raw: item, row: sanitizeCustomer(item) }))
+      .filter((entry) => entry.row.uuid && entry.row.name && entry.row.phone);
 
-    const existingRows = await db.customers.bulkGet(nextRows.map((row) => row.uuid));
+    const existingRows = await db.customers.bulkGet(nextEntries.map((entry) => entry.row.uuid));
     const rows = await Promise.all(
-      nextRows.map((row, index) => {
+      nextEntries.map((entry, index) => {
+        const row = entry.row;
         const existing = existingRows[index];
         const fallbackThumb =
           row.customer_image_url === existing?.customer_image_url ? existing?.customer_image_thumb ?? null : null;
@@ -537,6 +670,7 @@ export async function customersPullToLocal(): Promise<{ pulled: number }> {
 
     if (rows.length) {
       await db.customers.bulkPut(rows);
+      await Promise.all(rows.map((row, index) => syncCustomerDocumentsFromPayload(nextEntries[index]?.raw, row)));
       pulled += rows.length;
     }
 
@@ -591,6 +725,7 @@ export async function customerCreate(payload: unknown): Promise<CustomerRow> {
       row.customer_image_thumb ?? null
     );
     await db.customers.put(saved);
+    await syncCustomerDocumentsFromPayload(obj(res.data).data ?? row, saved);
     await uploadCustomerDeedImagesSafely(saved, input);
     notifySuccess("Customer created successfully.");
     return saved;
@@ -667,6 +802,7 @@ export async function customerUpdate(uuid: string, patch: unknown): Promise<Cust
       updated.customer_image_thumb ?? null
     );
     await db.customers.put(saved);
+    await syncCustomerDocumentsFromPayload(obj(res.data).data ?? updated, saved);
     await uploadCustomerDeedImagesSafely(saved, input);
     notifySuccess("Customer updated successfully.");
     return saved;
@@ -725,7 +861,6 @@ export async function customersRetentionCleanup(): Promise<number> {
   if (removable.length) {
     await db.customers.bulkDelete(removable);
   }
-
   return removable.length;
 }
 

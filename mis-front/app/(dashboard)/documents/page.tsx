@@ -33,6 +33,7 @@ import {
   type DocumentTypeOption,
   type SystemDocumentRow,
 } from "@/modules/documents/documents.repo";
+import { useLanguage } from "../../context/LanguageContext";
 
 type DocumentTypeFormState = {
   module: DocumentModuleKey;
@@ -68,6 +69,7 @@ function formatDateFromTs(value?: number | null): string {
 }
 
 export default function DocumentsPage() {
+  const { tr } = useLanguage();
   const [moduleFilter, setModuleFilter] = useState<DocumentModuleKey | "">("");
   const [uploadModule, setUploadModule] = useState<DocumentModuleKey>("customer");
   const [documentTypes, setDocumentTypes] = useState<DocumentTypeOption[]>([]);
@@ -97,11 +99,11 @@ export default function DocumentsPage() {
       const page = await documentsList({ module: moduleFilter, page: 1, perPage: 300 });
       setRows(page.items.filter(shouldShowInDocumentsPage));
     } catch (error: unknown) {
-      notifyError(error instanceof Error ? error.message : "Failed to load documents.");
+      notifyError(error instanceof Error ? tr(error.message) : tr("Failed to load documents."));
     } finally {
       setLoading(false);
     }
-  }, [moduleFilter]);
+  }, [moduleFilter, tr]);
 
   const loadDocumentTypeRows = useCallback(async () => {
     const rows = await documentTypesListLocal({ module: documentTypeModuleFilter, includeInactive: true });
@@ -147,11 +149,11 @@ export default function DocumentsPage() {
       setDocumentTypes([]);
       setSelectedReferenceId("");
       setSelectedDocumentType("");
-      notifyError(error instanceof Error ? error.message : "Failed to load record options.");
+      notifyError(error instanceof Error ? tr(error.message) : tr("Failed to load record options."));
     } finally {
       setLoadingReferences(false);
     }
-  }, [selectedDocumentType]);
+  }, [selectedDocumentType, tr]);
 
   useEffect(() => {
     void loadDocuments();
@@ -194,15 +196,15 @@ export default function DocumentsPage() {
 
     const referenceId = Number(selectedReferenceId);
     if (!referenceId) {
-      notifyError("Please select a record.");
+      notifyError(tr("Please select a record."));
       return;
     }
     if (!selectedDocumentType) {
-      notifyError("Please select document type.");
+      notifyError(tr("Please select document type."));
       return;
     }
     if (selectedFiles.length === 0) {
-      notifyError("Please choose one or more document files.");
+      notifyError(tr("Please choose one or more document files."));
       return;
     }
 
@@ -237,21 +239,21 @@ export default function DocumentsPage() {
       if (successCount > 0) {
         notifySuccess(
           offlineCount === successCount
-            ? `${successCount} document${successCount === 1 ? "" : "s"} saved offline. They will sync when online.`
-            : `${successCount} document${successCount === 1 ? "" : "s"} uploaded successfully.`
+            ? `${successCount} ${tr(successCount === 1 ? "document saved offline. It will sync when online." : "documents saved offline. They will sync when online.")}`
+            : `${successCount} ${tr(successCount === 1 ? "document uploaded successfully." : "documents uploaded successfully.")}`
         );
       }
 
       if (failedIndexes.length > 0) {
         setSelectedFiles(selectedFiles.filter((_, index) => failedIndexes.includes(index)));
-        notifyError(`${failedIndexes.length} file${failedIndexes.length === 1 ? "" : "s"} failed. Please retry those uploads.`);
+        notifyError(`${failedIndexes.length} ${tr(failedIndexes.length === 1 ? "file failed. Please retry that upload." : "files failed. Please retry those uploads.")}`);
       } else {
         setSelectedFiles([]);
       }
 
       await Promise.all([loadDocuments(), loadReferenceOptions(uploadModule)]);
     } catch (error: unknown) {
-      notifyError(error instanceof Error ? error.message : "Document upload failed.");
+      notifyError(error instanceof Error ? tr(error.message) : tr("Document upload failed."));
     } finally {
       setSaving(false);
     }
@@ -263,20 +265,21 @@ export default function DocumentsPage() {
     selectedDocumentType,
     selectedFiles,
     selectedReferenceId,
+    tr,
     uploadModule,
   ]);
 
   const handleDelete = useCallback(async (row: SystemDocumentRow) => {
-    if (!window.confirm(`Delete document ${row.file_name}?`)) return;
+    if (!window.confirm(`${tr("Delete document")} ${row.file_name}?`)) return;
 
     try {
       await documentDelete(row.id);
-      notifySuccess("Document deleted.");
+      notifySuccess(tr("Document deleted."));
       await loadDocuments();
     } catch (error: unknown) {
-      notifyError(error instanceof Error ? error.message : "Failed to delete document.");
+      notifyError(error instanceof Error ? tr(error.message) : tr("Failed to delete document."));
     }
-  }, [loadDocuments]);
+  }, [loadDocuments, tr]);
 
   const openCreateDocumentType = useCallback(() => {
     setEditingDocumentType(null);
@@ -303,7 +306,7 @@ export default function DocumentsPage() {
     if (documentTypeSaving) return;
     const trimmedLabel = documentTypeForm.label.trim();
     if (trimmedLabel === "") {
-      setDocumentTypeFormError("Document type name is required.");
+      setDocumentTypeFormError(tr("Document type name is required."));
       return;
     }
 
@@ -318,16 +321,16 @@ export default function DocumentsPage() {
 
       if (editingDocumentType?.uuid) {
         await documentTypeUpdate(editingDocumentType.uuid, payload);
-        notifySuccess("Document type updated.");
+        notifySuccess(tr("Document type updated."));
       } else {
         await documentTypeCreate(payload);
-        notifySuccess("Document type created.");
+        notifySuccess(tr("Document type created."));
       }
 
       closeDocumentTypeForm();
       await Promise.all([refreshDocumentTypes(false), loadReferenceOptions(uploadModule)]);
     } catch (error: unknown) {
-      setDocumentTypeFormError(error instanceof Error ? error.message : "Unable to save document type.");
+      setDocumentTypeFormError(error instanceof Error ? tr(error.message) : tr("Unable to save document type."));
     } finally {
       setDocumentTypeSaving(false);
     }
@@ -338,6 +341,7 @@ export default function DocumentsPage() {
     editingDocumentType?.uuid,
     loadReferenceOptions,
     refreshDocumentTypes,
+    tr,
     uploadModule,
   ]);
 
@@ -345,13 +349,13 @@ export default function DocumentsPage() {
     if (!pendingDeleteType?.uuid) return;
     try {
       await documentTypeDelete(pendingDeleteType.uuid);
-      notifySuccess("Document type deleted.");
+      notifySuccess(tr("Document type deleted."));
       setPendingDeleteType(null);
       await Promise.all([refreshDocumentTypes(false), loadReferenceOptions(uploadModule)]);
     } catch (error: unknown) {
-      notifyError(error instanceof Error ? error.message : "Unable to delete document type.");
+      notifyError(error instanceof Error ? tr(error.message) : tr("Unable to delete document type."));
     }
-  }, [loadReferenceOptions, pendingDeleteType, refreshDocumentTypes, uploadModule]);
+  }, [loadReferenceOptions, pendingDeleteType, refreshDocumentTypes, uploadModule, tr]);
 
   const documentTypeColumns = useMemo<Column<DocumentTypeRow>[]>(
     () => [
@@ -370,8 +374,8 @@ export default function DocumentsPage() {
         label: "Module",
         render: (item) => (
           <span>
-            {DOCUMENT_MODULE_OPTIONS.find((option) => option.value === item.module)?.label ??
-              String(item.module).replaceAll("_", " ")}
+            {tr(DOCUMENT_MODULE_OPTIONS.find((option) => option.value === item.module)?.label ??
+              String(item.module).replaceAll("_", " "))}
           </span>
         ),
       },
@@ -386,7 +390,7 @@ export default function DocumentsPage() {
         render: (item) => <span>{formatDateFromTs(item.updated_at)}</span>,
       },
     ],
-    []
+    [tr]
   );
 
   return (
@@ -418,23 +422,23 @@ export default function DocumentsPage() {
       <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
         <div className="mb-4 flex flex-col gap-3 lg:flex-row lg:items-end lg:justify-between">
           <div>
-            <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Document Types</h2>
+            <h2 className="text-lg font-semibold text-slate-900 dark:text-white">{tr("Document Types")}</h2>
             <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-              Create the document type list your team will use during uploads. Delete is available only when a type has no documents linked to it.
+              {tr("Create the document type list your team will use during uploads. Delete is available only when a type has no documents linked to it.")}
             </p>
           </div>
           <div className="flex flex-col gap-3 md:flex-row md:items-end">
             <label className="block md:w-[240px]">
-              <span className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">Filter Module</span>
+              <span className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">{tr("Filter Module")}</span>
               <select
                 value={documentTypeModuleFilter}
                 onChange={(event) => setDocumentTypeModuleFilter(event.target.value as DocumentModuleKey | "")}
                 className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition focus:border-blue-500 dark:border-[#2a2a3e] dark:bg-[#0a0a0f] dark:text-white"
               >
-                <option value="">All Modules</option>
+                <option value="">{tr("All Modules")}</option>
                 {DOCUMENT_MODULE_OPTIONS.map((option) => (
                   <option key={option.value} value={option.value}>
-                    {option.label}
+                    {tr(option.label)}
                   </option>
                 ))}
               </select>
@@ -444,7 +448,7 @@ export default function DocumentsPage() {
               onClick={openCreateDocumentType}
               className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-blue-700"
             >
-              Create Document Type
+              {tr("Create Document Type")}
             </button>
           </div>
         </div>
@@ -467,23 +471,23 @@ export default function DocumentsPage() {
       <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
         <div className="mb-4 flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
           <div>
-            <h2 className="text-lg font-semibold text-slate-900 dark:text-white">All Documents</h2>
+            <h2 className="text-lg font-semibold text-slate-900 dark:text-white">{tr("All Documents")}</h2>
             <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-              Existing customer attachments, contracts, receipts, and deed files appear here.
+              {tr("Existing customer attachments, contracts, receipts, and deed files appear here.")}
             </p>
           </div>
 
           <label className="block md:w-[260px]">
-            <span className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">Filter Module</span>
+            <span className="mb-1 block text-sm font-medium text-slate-700 dark:text-slate-300">{tr("Filter Module")}</span>
             <select
               value={moduleFilter}
               onChange={(event) => setModuleFilter(event.target.value as DocumentModuleKey | "")}
               className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900 outline-none transition focus:border-blue-500 dark:border-[#2a2a3e] dark:bg-[#0a0a0f] dark:text-white"
             >
-              <option value="">All Modules</option>
+              <option value="">{tr("All Modules")}</option>
               {DOCUMENT_MODULE_OPTIONS.map((option) => (
                 <option key={option.value} value={option.value}>
-                  {option.label}
+                  {tr(option.label)}
                 </option>
               ))}
             </select>
@@ -532,7 +536,7 @@ export default function DocumentsPage() {
             required
           />
           <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-500 dark:border-[#2a2a3e] dark:bg-[#0a0a0f] dark:text-slate-400">
-            The system generates the internal document code automatically from the name and keeps that code stable even if you later rename the type.
+            {tr("The system generates the internal document code automatically from the name and keeps that code stable even if you later rename the type.")}
           </div>
           {documentTypeFormError && <p className="text-sm text-red-600">{documentTypeFormError}</p>}
           <div className="flex justify-end gap-3">
@@ -541,7 +545,7 @@ export default function DocumentsPage() {
               onClick={closeDocumentTypeForm}
               className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-100 dark:border-[#2a2a3e] dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
             >
-              Cancel
+              {tr("Cancel")}
             </button>
             <button
               type="button"
@@ -551,7 +555,7 @@ export default function DocumentsPage() {
               }}
               className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {documentTypeSaving ? "Saving..." : editingDocumentType ? "Update Document Type" : "Create Document Type"}
+              {documentTypeSaving ? tr("Saving...") : editingDocumentType ? tr("Update Document Type") : tr("Create Document Type")}
             </button>
           </div>
         </div>
@@ -566,8 +570,8 @@ export default function DocumentsPage() {
         title="Delete Document Type"
         message={
           pendingDeleteType?.delete_blocked_reason
-            ? pendingDeleteType.delete_blocked_reason
-            : `Delete ${pendingDeleteType?.label ?? "this document type"}?`
+            ? tr(pendingDeleteType.delete_blocked_reason)
+            : `${tr("Delete")} ${pendingDeleteType?.label ?? tr("this document type")}?`
         }
       />
 

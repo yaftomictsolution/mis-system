@@ -27,7 +27,7 @@ const statusLabel = (status: ApartmentStatus): string => {
   return status;
 };
 
-export function createApartmentColumns(): Column<ApartmentRow>[] {
+export function createApartmentColumns(tr: (text: string) => string): Column<ApartmentRow>[] {
   return [
   {
     key: "apartment_image_url",
@@ -50,17 +50,27 @@ export function createApartmentColumns(): Column<ApartmentRow>[] {
     },
   },
   {
+    key: "project_name",
+    label: "Project",
+    render: (item) => <span>{item.project_name || item.project_location || "-"}</span>,
+  },
+  {
+    key: "township_name",
+    label: "Township",
+    render: (item) => <span>{item.township_name || item.township_code || "-"}</span>,
+  },
+  {
     key: "apartment_code",
     label: "Code",
     render: (item) => <span className="font-semibold">{item.apartment_code}</span>,
   },
   {
     key: "unit_number",
-    label: "Unit",
+    label: "Building / Unit",
     render: (item) => (
       <span>
         {item.block_number ? `${item.block_number}-` : ""}
-        {item.unit_number} / Floor {item.floor_number || "-"}
+        {item.unit_number} / {tr(`Floor ${item.floor_number || "-"}`)}
       </span>
     ),
   },

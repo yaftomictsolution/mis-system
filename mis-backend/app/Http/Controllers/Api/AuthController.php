@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Models\User;
+use App\Support\WorkflowRequesterResolver;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Hash;
@@ -17,7 +18,6 @@ class AuthController extends Controller
         $request->validate([
             'email' => ['required', 'email'],
             'password' => ['required', 'string'],
-            'device_name' => ['nullable', 'string', 'max:120'],
         ]);
 
         $user = User::query()
@@ -35,9 +35,8 @@ class AuthController extends Controller
             return response()->json(['message' => 'User is inactive'], 403);
         }
 
-        $deviceName = trim((string) ($request->input('device_name') ?: 'web'));
-        $user->tokens()->where('name', $deviceName)->delete();
-        $token = $user->createToken($deviceName)->plainTextToken;
+        $user->tokens()->delete();
+        $token = $user->createToken('web')->plainTextToken;
 
         $user->last_login_at = now();
         $user->save();
@@ -127,7 +126,7 @@ class AuthController extends Controller
 
     public function logout(Request $request): JsonResponse
     {
-        $request->user()?->currentAccessToken()?->delete();
+        $request->user()?->tokens()->delete();
 
         return response()->json([
             'message' => 'Logged out',
@@ -136,7 +135,19 @@ class AuthController extends Controller
 
     private function authUserPayload(User $user): array
     {
-        $user->loadMissing('customer:id,uuid,name');
+        $user->loadMissing([
+            'customer:id,uuid,name',
+            'roles.permissions:id,name',
+            'permissions:id,name',
+        ]);
+
+        $permissions = $user->roles
+            ->flatMap(fn ($role) => $role->permissions->pluck('name'))
+            ->merge($user->permissions->pluck('name'))
+            ->filter()
+            ->unique()
+            ->values()
+            ->all();
 
         return [
             'id' => $user->id,
@@ -147,8 +158,9 @@ class AuthController extends Controller
             'customer_id' => $user->customer_id,
             'customer_uuid' => $user->customer?->uuid,
             'customer_name' => $user->customer?->name,
-            'roles' => $user->getRoleNames()->values()->all(),
-            'permissions' => $user->getAllPermissions()->pluck('name')->values()->all(),
+            ...WorkflowRequesterResolver::authUserEmployeePayload($user),
+            'roles' => $user->roles->pluck('name')->filter()->values()->all(),
+            'permissions' => $permissions,
         ];
     }
 }

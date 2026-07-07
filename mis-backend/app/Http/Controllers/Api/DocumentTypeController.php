@@ -15,11 +15,13 @@ use Illuminate\Validation\ValidationException;
 
 class DocumentTypeController extends Controller
 {
+
     private const MODULES = [
         'customer' => 'Customer',
         'apartment' => 'Apartment',
         'apartment_sale' => 'Apartment Sale',
         'rental' => 'Rental',
+        'employee' => 'Employee',
         'accounts' => 'Accounts',
     ];
 

@@ -33,6 +33,7 @@ const money = (value: number): string => {
 type SalesColumnOptions = {
   customerLabelById?: ReadonlyMap<number, string>;
   apartmentLabelById?: ReadonlyMap<number, string>;
+  tr?: (text: string) => string;
   onPrintSale?: (row: ApartmentSaleRow) => void;
   onPrintDeed?: (row: ApartmentSaleRow) => void;
   onIssueDeed?: (row: ApartmentSaleRow) => void;
@@ -50,6 +51,7 @@ type SalesColumnOptions = {
 export function createApartmentSalesColumns(options: SalesColumnOptions = {}): Column<ApartmentSaleRow>[] {
   const customerLabelById = options.customerLabelById;
   const apartmentLabelById = options.apartmentLabelById;
+  const tr = options.tr ?? ((text: string) => text);
   const onPrintSale = options.onPrintSale;
   const onPrintDeed = options.onPrintDeed;
   const onIssueDeed = options.onIssueDeed;
@@ -109,7 +111,7 @@ export function createApartmentSalesColumns(options: SalesColumnOptions = {}): C
       label: "Customer",
       render: (item) => (
         <span className="font-semibold">
-          {customerLabelById?.get(item.customer_id) ?? `Customer #${item.customer_id}`}
+          {tr(customerLabelById?.get(item.customer_id) ?? `Customer #${item.customer_id}`)}
         </span>
       ),
     },
@@ -118,7 +120,7 @@ export function createApartmentSalesColumns(options: SalesColumnOptions = {}): C
       label: "Apartment",
       render: (item) => (
         <span className="font-semibold">
-          {apartmentLabelById?.get(item.apartment_id) ?? `Apartment #${item.apartment_id}`}
+          {tr(apartmentLabelById?.get(item.apartment_id) ?? `Apartment #${item.apartment_id}`)}
         </span>
       ),
     },
@@ -128,7 +130,7 @@ export function createApartmentSalesColumns(options: SalesColumnOptions = {}): C
       render: (item) => (
         <div className="leading-5">
           <div>{money(item.total_price)}</div>
-          <div className="text-xs text-slate-500">{`Net: ${money((item.net_price ?? item.total_price - item.discount) || 0)}`}</div>
+          <div className="text-xs text-slate-500">{`${tr("Net")}: ${money((item.net_price ?? item.total_price - item.discount) || 0)}`}</div>
         </div>
       ),
     },
@@ -141,7 +143,7 @@ export function createApartmentSalesColumns(options: SalesColumnOptions = {}): C
           onClick={() => onPrintSale?.(item)}
           className="inline-flex items-center rounded-lg border border-slate-300 px-3 py-1 text-xs font-medium text-slate-700 transition-colors hover:bg-slate-50 dark:border-[#2a2a3e] dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
         >
-          Print PDF
+          {tr("Print PDF")}
         </button>
       ),
     },
@@ -155,7 +157,7 @@ export function createApartmentSalesColumns(options: SalesColumnOptions = {}): C
         return (
           <div className="leading-5">
             <Badge color={isInstallment ? "amber" : "blue"}>{item.payment_type || "full"}</Badge>
-            {isInstallment && <div className="mt-1 text-xs text-slate-500">{`${item.frequency_type ?? "monthly"}${count}`}</div>}
+            {isInstallment && <div className="mt-1 text-xs text-slate-500">{`${tr(String(item.frequency_type ?? "monthly"))}${count}`}</div>}
           </div>
         );
       },
@@ -175,14 +177,14 @@ export function createApartmentSalesColumns(options: SalesColumnOptions = {}): C
                     onClick={() => onApproveSale?.(item)}
                     className="inline-flex items-center rounded-lg border border-emerald-300 px-2 py-1 text-[11px] font-medium text-emerald-700 transition-colors hover:bg-emerald-50"
                   >
-                    Approve Sale
+                    {tr("Approve Sale")}
                   </button>
                   <button
                     type="button"
                     onClick={() => onRejectSale?.(item)}
                     className="inline-flex items-center rounded-lg border border-red-300 px-2 py-1 text-[11px] font-medium text-red-700 transition-colors hover:bg-red-50"
                   >
-                    Reject Sale
+                    {tr("Reject Sale")}
                   </button>
                 </div>
               )}
@@ -213,7 +215,7 @@ export function createApartmentSalesColumns(options: SalesColumnOptions = {}): C
                 onClick={() => onHandoverKey(item)}
                 className="inline-flex items-center rounded-lg border border-blue-300 px-2 py-1 text-[11px] font-medium text-blue-700 transition-colors hover:bg-blue-50 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                Handover Key
+                {tr("Handover Key")}
               </button>
             )}
             {canManageSales && onTerminate && !terminal && status !== "completed" && (
@@ -223,7 +225,7 @@ export function createApartmentSalesColumns(options: SalesColumnOptions = {}): C
                 onClick={() => onTerminate(item)}
                 className="inline-flex items-center rounded-lg border border-red-300 px-2 py-1 text-[11px] font-medium text-red-700 transition-colors hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-50"
               >
-                Terminate
+                {tr("Terminate")}
               </button>
             )}
           </div>
@@ -256,7 +258,7 @@ export function createApartmentSalesColumns(options: SalesColumnOptions = {}): C
                   onClick={() => onPrintDeed(item)}
                   className="inline-flex items-center rounded-lg border border-amber-300 bg-amber-50 px-3 py-1 text-xs font-semibold text-amber-800 transition-colors hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-300 dark:hover:bg-amber-500/20"
                 >
-                  Print Deed
+                  {tr("Print Deed")}
                 </button>
               )}
             </div>
@@ -267,7 +269,7 @@ export function createApartmentSalesColumns(options: SalesColumnOptions = {}): C
           return (
             <div className="leading-5">
               <Badge color="amber">not issued</Badge>
-              <div className="text-xs text-slate-500">view only</div>
+              <div className="text-xs text-slate-500">{tr("view only")}</div>
             </div>
           );
         }
@@ -280,7 +282,7 @@ export function createApartmentSalesColumns(options: SalesColumnOptions = {}): C
               onClick={() => onIssueDeed?.(item)}
               className="inline-flex items-center rounded-lg border border-emerald-300 px-3 py-1 text-xs font-medium text-emerald-700 transition-colors hover:bg-emerald-50 disabled:cursor-not-allowed disabled:opacity-50"
             >
-              Issue Deed
+              {tr("Issue Deed")}
             </button>
           </div>
         );

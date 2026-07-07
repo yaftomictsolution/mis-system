@@ -12,6 +12,8 @@ import {
 import { motion } from 'framer-motion'
 import { useTheme } from '../../../app/context/ThemeContext'
 import type { DashboardSalesPoint } from './useDashboardData'
+import { useLanguage } from '../../../app/context/LanguageContext'
+import { translateUiText } from '@/lib/uiTranslations'
 
 const usdFormatter = new Intl.NumberFormat('en-US', {
   style: 'currency',
@@ -34,6 +36,7 @@ type SalesChartProps = {
 
 export function SalesChart({ data }: SalesChartProps) {
   const { theme } = useTheme()
+  const { isDari } = useLanguage()
   const isDark = theme === 'dark'
 
   return (
@@ -44,8 +47,8 @@ export function SalesChart({ data }: SalesChartProps) {
       className="bg-white dark:bg-[#12121a] p-6 rounded-xl shadow-sm dark:shadow-lg border border-slate-200 dark:border-[#2a2a3e] h-[400px] flex flex-col"
     >
       <div className="mb-6">
-        <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Monthly Sales Revenue</h3>
-        <p className="text-sm text-slate-500">Revenue performance over the last 6 months</p>
+        <h3 className="text-lg font-semibold text-slate-900 dark:text-white">{translateUiText('Monthly Sales Revenue', isDari)}</h3>
+        <p className="text-sm text-slate-500">{translateUiText('Revenue performance over the last 6 months', isDari)}</p>
       </div>
       <div className="flex-1 w-full min-h-0">
         {data.length ? (
@@ -58,6 +61,7 @@ export function SalesChart({ data }: SalesChartProps) {
                 tickLine={false}
                 tick={{ fill: isDark ? '#64748b' : '#94a3b8', fontSize: 12 }}
                 dy={10}
+                tickFormatter={(value) => translateUiText(String(value ?? ''), isDari)}
               />
               <YAxis
                 axisLine={false}
@@ -76,14 +80,14 @@ export function SalesChart({ data }: SalesChartProps) {
                 }}
                 itemStyle={{ color: isDark ? '#e2e8f0' : '#0f172a' }}
                 labelStyle={{ color: '#94a3b8' }}
-                formatter={(value: number | undefined) => [value != null ? usdFormatter.format(value) : '', 'Revenue']}
+                formatter={(value: number | undefined) => [value != null ? usdFormatter.format(value) : '', translateUiText('Revenue', isDari)]}
               />
               <Bar dataKey="sales" fill="#f59e0b" radius={[4, 4, 0, 0]} barSize={40} />
             </BarChart>
           </ResponsiveContainer>
         ) : (
           <div className="flex h-full items-center justify-center rounded-lg border border-dashed border-slate-200 text-sm text-slate-500 dark:border-[#2a2a3e] dark:text-slate-400">
-            No sales data available yet.
+            {translateUiText('No sales data available yet.', isDari)}
           </div>
         )}
       </div>

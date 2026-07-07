@@ -225,7 +225,6 @@ class CustomerController extends Controller
                         Storage::disk('public')->delete($document->file_path);
                     }
                 }
-
                 Document::query()
                     ->where('module', 'customer')
                     ->where('reference_id', $customer->id)
@@ -234,7 +233,6 @@ class CustomerController extends Controller
                 $customer->delete();
             });
         }
-
         return response()->json([
             'message' => 'Deleted',
         ]);
@@ -261,7 +259,6 @@ class CustomerController extends Controller
                         Storage::disk('public')->delete($document->file_path);
                     }
                 }
-
                 Document::query()
                     ->where('module', 'customer')
                     ->where('reference_id', $customer->id)

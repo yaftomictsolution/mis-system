@@ -9,6 +9,7 @@ use App\Http\Requests\StoreAssetWorkflowRequest;
 use App\Models\AssetAssignment;
 use App\Models\AssetRequest;
 use App\Models\CompanyAsset;
+use App\Services\InventoryRequestApprovalAlertService;
 use App\Support\PermanentDeleteDependencyInspector;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -17,6 +18,11 @@ use Illuminate\Support\Str;
 class AssetRequestController extends Controller
 {
     private const OFFLINE_WINDOW_MONTHS = 6;
+
+    public function __construct(
+        private readonly InventoryRequestApprovalAlertService $approvalAlerts
+    ) {
+    }
 
     public function index(Request $request): JsonResponse
     {
@@ -153,15 +159,20 @@ class AssetRequestController extends Controller
             'notes' => isset($data['notes']) ? trim((string) $data['notes']) ?: null : null,
         ]);
         $assetRequest->save();
+        $fresh = $assetRequest->fresh([
+            'requestedByEmployee',
+            'requestedAsset',
+            'approvedByUser',
+            'allocatedByUser',
+            'assignments.asset',
+        ]);
+
+        if ($created) {
+            $this->approvalAlerts->notifyForAssetRequest($fresh);
+        }
 
         return response()->json([
-            'data' => $this->payload($assetRequest->fresh([
-                'requestedByEmployee',
-                'requestedAsset',
-                'approvedByUser',
-                'allocatedByUser',
-                'assignments.asset',
-            ])),
+            'data' => $this->payload($fresh),
         ], $created ? 201 : 200);
     }
 
@@ -480,4 +491,3 @@ class AssetRequestController extends Controller
         return (float) $asset->retired_quantity > 0 ? 'retired' : 'available';
     }
 }
-

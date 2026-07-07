@@ -250,18 +250,68 @@ class CrmMessageSender
 
     private function buildSubject(string $messageType): string
     {
-        return 'MIS CRM - ' . str_replace('_', ' ', ucfirst(trim($messageType)));
+        $appName = trim((string) config('app.name', 'MIS')) ?: 'MIS';
+        $label = $this->resolveMessageTypeLabel($messageType);
+
+        return "{$appName} - {$label}";
     }
 
     private function buildMessage(Customer $customer, string $messageType): string
     {
-        $name = trim((string) ($customer->name ?? 'Customer'));
+        $name = trim((string) ($customer->name ?? 'Customer')) ?: 'Customer';
+        $appName = trim((string) config('app.name', 'MIS')) ?: 'MIS';
+        $messageType = trim($messageType);
+        $label = $this->resolveMessageTypeLabel($messageType);
 
+        return match ($messageType) {
+            'installment_due', 'installment_due_reminder' => implode("\n\n", [
+                "Dear {$name},",
+                "This email is a {$label}.",
+                'Please review your installment schedule and contact our finance team to confirm the payment that is due.',
+                "Thank you,\n{$appName} Customer Care",
+            ]),
+            'overdue' => implode("\n\n", [
+                "Dear {$name},",
+                "This email is an {$label}.",
+                'Our records show that a payment still needs attention. Please contact the finance office as soon as possible to clear the outstanding amount.',
+                "Thank you,\n{$appName} Customer Care",
+            ]),
+            'deed_ready' => implode("\n\n", [
+                "Dear {$name},",
+                "This email is a {$label}.",
+                'Your deed or ownership document is ready for the next step. Please visit the office to complete the collection process.',
+                "Thank you,\n{$appName} Customer Care",
+            ]),
+            'rental_bill_due', 'rental_bill_due_reminder' => implode("\n\n", [
+                "Dear {$name},",
+                "This email is a {$label}.",
+                'Please review your rental payment schedule and contact the office if you need support before the due date.',
+                "Thank you,\n{$appName} Customer Care",
+            ]),
+            'general_follow_up' => implode("\n\n", [
+                "Dear {$name},",
+                "This email is a {$label}.",
+                'We are contacting you regarding your account or recent activity. Please reply to this email or contact our office if you need any assistance.',
+                "Thank you,\n{$appName} Customer Care",
+            ]),
+            default => implode("\n\n", [
+                "Dear {$name},",
+                "This email is a {$label}.",
+                'Please contact our office if you need more information about this update.',
+                "Thank you,\n{$appName} Customer Care",
+            ]),
+        };
+    }
+
+    private function resolveMessageTypeLabel(string $messageType): string
+    {
         return match (trim($messageType)) {
-            'installment_due' => "Dear {$name}, your installment payment is due. Please contact finance office.",
-            'overdue' => "Dear {$name}, your payment is overdue. Please clear your due amount as soon as possible.",
-            'deed_ready' => "Dear {$name}, your record is clear. Please visit office for deed issuance process.",
-            default => "Dear {$name}, this is a {$messageType} update from MIS system.",
+            'installment_due', 'installment_due_reminder' => 'Monthly installment due reminder',
+            'overdue' => 'Overdue payment notice',
+            'deed_ready' => 'Deed collection ready notice',
+            'rental_bill_due', 'rental_bill_due_reminder' => 'Rental payment due reminder',
+            'general_follow_up' => 'General customer follow-up',
+            default => str_replace('_', ' ', ucfirst(trim($messageType))),
         };
     }
 

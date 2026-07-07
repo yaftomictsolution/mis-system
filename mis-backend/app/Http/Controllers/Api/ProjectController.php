@@ -28,7 +28,10 @@ class ProjectController extends Controller
         $since = $validated['since'] ?? null;
         $includeDeleted = $offline || ! is_null($since);
 
-        $query = Project::query()->orderByDesc('updated_at');
+        $query = Project::query()
+            ->with('assignedEmployees:id,uuid,first_name,last_name,job_title,status')
+            ->withCount('townships')
+            ->orderByDesc('updated_at');
 
         if ($includeDeleted) {
             $query->withTrashed();
@@ -112,9 +115,10 @@ class ProjectController extends Controller
             'end_date' => $data['end_date'] ?? null,
         ]);
         $project->save();
+        $this->syncAssignedEmployees($project, $data);
 
         return response()->json([
-            'data' => $this->payload($project->fresh()),
+            'data' => $this->payload($project->fresh('assignedEmployees')),
         ], $created ? 201 : 200);
     }
 
@@ -134,9 +138,10 @@ class ProjectController extends Controller
             'end_date' => $data['end_date'] ?? null,
         ]);
         $project->save();
+        $this->syncAssignedEmployees($project, $data);
 
         return response()->json([
-            'data' => $this->payload($project->fresh()),
+            'data' => $this->payload($project->fresh('assignedEmployees')),
         ]);
     }
 
@@ -179,6 +184,10 @@ class ProjectController extends Controller
 
     private function payload(Project $project): array
     {
+        $assignedEmployees = $project->relationLoaded('assignedEmployees')
+            ? $project->assignedEmployees
+            : $project->assignedEmployees()->get(['employees.id', 'employees.uuid', 'employees.first_name', 'employees.last_name', 'employees.job_title', 'employees.status']);
+
         return [
             'id' => $project->id,
             'uuid' => $project->uuid,
@@ -187,10 +196,45 @@ class ProjectController extends Controller
             'status' => $project->status,
             'start_date' => optional($project->start_date)->toDateString(),
             'end_date' => optional($project->end_date)->toDateString(),
+            'assigned_employee_ids' => $assignedEmployees->pluck('id')->map(fn ($id): int => (int) $id)->values()->all(),
+            'township_count' => (int) ($project->townships_count ?? $project->townships()->count()),
+            'assigned_employees' => $assignedEmployees
+                ->map(function ($employee): array {
+                    $name = trim(implode(' ', array_filter([
+                        $employee->first_name,
+                        $employee->last_name,
+                    ])));
+
+                    return [
+                        'id' => (int) $employee->id,
+                        'uuid' => (string) $employee->uuid,
+                        'name' => $name !== '' ? $name : null,
+                        'job_title' => $employee->job_title,
+                        'status' => $employee->status,
+                    ];
+                })
+                ->values()
+                ->all(),
             'created_at' => optional($project->created_at)->toISOString(),
             'updated_at' => optional($project->updated_at)->toISOString(),
             'deleted_at' => optional($project->deleted_at)->toISOString(),
         ];
+    }
+
+    private function syncAssignedEmployees(Project $project, array $data): void
+    {
+        if (! array_key_exists('assigned_employee_ids', $data)) {
+            return;
+        }
+
+        $employeeIds = collect($data['assigned_employee_ids'] ?? [])
+            ->map(fn ($id): int => (int) $id)
+            ->filter(fn (int $id): bool => $id > 0)
+            ->unique()
+            ->values()
+            ->all();
+
+        $project->assignedEmployees()->sync($employeeIds);
     }
 
     private function normalizeStatus(string $value): string

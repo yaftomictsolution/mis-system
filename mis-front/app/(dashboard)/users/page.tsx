@@ -11,6 +11,8 @@ import { Modal } from "@/components/ui/modal";
 import { type UserRow } from "@/db/localDB";
 import { customersListLocal, customersPullToLocal } from "@/modules/customers/customers.repo";
 import { userRolePullToLocal } from "@/modules/userRoles/userRoles.repo";
+import { useLanguage } from "../../context/LanguageContext";
+
 import {
   UserListLocal,
   getRolesForDropdown,
@@ -44,6 +46,7 @@ const formatDate = (value: number): string =>
   });
 
 export default function UsersPage() {
+
   const [data, setData] = useState<UserViewRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -53,6 +56,7 @@ export default function UsersPage() {
   const [formError, setFormError] = useState<string | null>(null);
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isDeleteOpen, setIsDeleteOpen] = useState(false);
+  const { tr } = useLanguage();
 
   const resetCurrent = useCallback(() => setCurrent(emptyUser()), []);
 
@@ -156,14 +160,14 @@ export default function UsersPage() {
     if (saving) return;
     const name = (current.name ?? "").trim();
     if (!name) {
-      setFormError("Full name is required.");
+      setFormError(tr("Full name is required."));
       return;
     }
 
     const selectedRole = (current.role ?? current.roles?.[0] ?? "").trim();
     const customerId = Number(current.customer_id ?? 0);
     if (selectedRole.toLowerCase() === "customer" && customerId <= 0) {
-      setFormError("Linked customer is required for Customer portal users.");
+      setFormError(tr("Linked customer is required for Customer portal users."));
       return;
     }
 
@@ -188,11 +192,11 @@ export default function UsersPage() {
       resetCurrent();
       await refresh();
     } catch (error: unknown) {
-      setFormError(error instanceof Error ? error.message : "Save failed.");
+      setFormError(error instanceof Error ? tr(error.message) : tr("Save failed."));
     } finally {
       setSaving(false);
     }
-  }, [closeModal, current, refresh, resetCurrent, saving]);
+  }, [closeModal, current, refresh, resetCurrent, saving, tr]);
 
   const handleDelete = useCallback(async () => {
     if (!current.uuid) return;
@@ -210,7 +214,7 @@ export default function UsersPage() {
     () => [
       {
         key: "name",
-        label: "Full Name",
+        label: tr("Full Name"),
         render: (item) => (
           <div className="flex items-center gap-3">
             <div className="flex h-8 w-8 items-center justify-center rounded-full bg-slate-200 text-xs font-bold text-slate-600 dark:bg-[#2a2a3e] dark:text-slate-300">
@@ -225,7 +229,7 @@ export default function UsersPage() {
       },
       {
         key: "role",
-        label: "Role",
+        label: tr("Role"),
         render: (item) => {
           const names = item.roles ?? [];
           return names.length ? (
@@ -237,7 +241,7 @@ export default function UsersPage() {
       },
       {
         key: "customer_name",
-        label: "Linked Customer",
+        label: tr("Linked Customer"),
         render: (item) =>
           item.customer_name ? (
             <div className="text-sm text-slate-700 dark:text-slate-300">{item.customer_name}</div>
@@ -247,23 +251,23 @@ export default function UsersPage() {
       },
       {
         key: "createdAt",
-        label: "Created At",
+        label: tr("Created At"),
         render: (item) => <div className="font-medium">{formatDate(item.updated_at)}</div>,
       },
     ],
-    []
+    [tr]
   );
 
   return (
     <RequireAdmin>
       <div className="mx-auto max-w-[1600px] p-6 lg:p-8">
-        <PageHeader title="Users" subtitle="Manage users and profiles">
+        <PageHeader title={tr("Users")} subtitle={tr("Manage users and profiles")}>
           <button
             type="button"
             onClick={openCreate}
             className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 font-medium text-white shadow-lg shadow-blue-500/20 transition-colors hover:bg-blue-700"
           >
-            <Plus size={18} /> Add User
+            <Plus size={18} /> {tr("Add User")}
           </button>
         </PageHeader>
 
@@ -277,40 +281,40 @@ export default function UsersPage() {
           pageSize={TABLE_PAGE_SIZE}
         />
 
-        <Modal isOpen={isModalOpen} onClose={closeModal} title={current.uuid ? "Edit User" : "Add New User"}>
+        <Modal isOpen={isModalOpen} onClose={closeModal} title={current.uuid ? tr("Edit User") : tr("Add New User")}>
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
             <FormField
-              label="Full Name"
+              label={tr("Full Name")}
               value={current.name ?? ""}
               onChange={(val) => setCurrent({ ...current, name: val as string })}
               required
             />
             <FormField
-              label="Email Address"
+              label={tr("Email Address")}
               type="email"
               value={current.email ?? ""}
               onChange={(val) => setCurrent({ ...current, email: val as string })}
             />
             <FormField
-              label="Password"
+              label={tr("Password")}
               type="password"
               value={current.password ?? ""}
               onChange={(val) => setCurrent({ ...current, password: val as string })}
             />
             <FormField
-              label="Role"
+              label={tr("Role")}
               type="select"
               value={current.role ?? current.roles?.[0] ?? ""}
-              options={roleOptions.map((role) => ({ value: role, label: role }))}
-              placeholder="Select role"
+              options={roleOptions.map((role) => ({ value: role, label: tr(role) }))}
+              placeholder={tr("Select role")}
               onChange={(val) => setCurrent({ ...current, role: val as string })}
             />
             <FormField
-              label="Linked Customer"
+              label={tr("Linked Customer")}
               type="select"
               value={current.customer_id ? String(current.customer_id) : ""}
               options={customerOptions}
-              placeholder="Select customer"
+              placeholder={tr("Select customer")}
               onChange={(val) =>
                 setCurrent((prev) => {
                   const selectedValue = String(val ?? "").trim();
@@ -333,7 +337,7 @@ export default function UsersPage() {
               onClick={closeModal}
               className="rounded-lg px-4 py-2 text-slate-600 transition-colors hover:bg-slate-100 dark:text-slate-300 dark:hover:bg-[#1a1a2e]"
             >
-              Cancel
+              {tr("Cancel")}
             </button>
             <button
               type="button"
@@ -341,7 +345,7 @@ export default function UsersPage() {
               onClick={() => void handleSave()}
               className="rounded-lg bg-blue-600 px-4 py-2 text-white transition-colors hover:bg-blue-700 disabled:opacity-60"
             >
-              {saving ? "Saving..." : "Save User"}
+              {saving ? tr("Saving...") : tr("Save User")}
             </button>
           </div>
         </Modal>
@@ -350,8 +354,8 @@ export default function UsersPage() {
           isOpen={isDeleteOpen}
           onClose={() => setIsDeleteOpen(false)}
           onConfirm={handleDelete}
-          title="Delete User"
-          message={`Are you sure you want to delete user ${current.name ?? ""}? This action cannot be undone.`}
+          title={tr("Delete User")}
+          message={`${tr("Are you sure you want to delete user")} ${current.name ?? ""}? ${tr("This action cannot be undone.")}`}
         />
       </div>
     </RequireAdmin>

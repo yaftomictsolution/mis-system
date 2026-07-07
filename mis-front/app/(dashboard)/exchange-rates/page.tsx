@@ -19,6 +19,7 @@ import {
   getActiveExchangeRateLocal,
   type ExchangeRateInput,
 } from "@/modules/exchange-rates/exchange-rates.repo";
+import { useLanguage } from "../../context/LanguageContext";
 
 type ExchangeRateFormState = {
   rate: string;
@@ -54,6 +55,7 @@ function toDateLabel(value?: number | null): string {
 }
 
 export default function ExchangeRatesPage() {
+  const { tr } = useLanguage();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [rows, setRows] = useState<ExchangeRateRow[]>([]);
@@ -110,7 +112,7 @@ export default function ExchangeRatesPage() {
         render: (item) => (
           <div className="space-y-1">
             <div className="font-semibold">{formatExchangeRate(Number(item.rate ?? 0))}</div>
-            <div className="text-xs text-slate-500">{item.notes || item.source || "Manual official rate"}</div>
+            <div className="text-xs text-slate-500">{item.notes ? item.notes : tr(item.source || "Manual official rate")}</div>
           </div>
         ),
       },
@@ -123,7 +125,7 @@ export default function ExchangeRatesPage() {
       { key: "approved_by_user_name", label: "Updated By", render: (item) => <span>{item.approved_by_user_name || "-"}</span> },
       { key: "updated_at", label: "Updated", render: (item) => <span>{toDateLabel(item.updated_at)}</span> },
     ],
-    []
+    [tr]
   );
 
   const openCreate = useCallback(() => {
@@ -169,11 +171,11 @@ export default function ExchangeRatesPage() {
       closeForm();
       await refresh(false);
     } catch (error: unknown) {
-      setFormError(error instanceof Error ? error.message : "Unable to save exchange rate.");
+      setFormError(error instanceof Error ? tr(error.message) : tr("Unable to save exchange rate."));
     } finally {
       setSaving(false);
     }
-  }, [closeForm, editing?.uuid, form, refresh, saving]);
+  }, [closeForm, editing?.uuid, form, refresh, saving, tr]);
 
   const confirmDelete = useCallback(async () => {
     if (!pendingDelete?.uuid) return;
@@ -198,23 +200,23 @@ export default function ExchangeRatesPage() {
             onClick={openCreate}
             className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700"
           >
-            Create Exchange Rate
+            {tr("Create Exchange Rate")}
           </button>
         </PageHeader>
 
         <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
-            <div className="text-sm font-medium text-slate-500">Active Official Rate</div>
+            <div className="text-sm font-medium text-slate-500">{tr("Active Official Rate")}</div>
             <div className="mt-2 text-3xl font-semibold text-slate-900 dark:text-white">
-              {activeRate ? formatExchangeRate(Number(activeRate.rate ?? 0)) : "No active rate"}
+              {activeRate ? formatExchangeRate(Number(activeRate.rate ?? 0)) : tr("No active rate")}
             </div>
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
-            <div className="text-sm font-medium text-slate-500">Effective Date</div>
+            <div className="text-sm font-medium text-slate-500">{tr("Effective Date")}</div>
             <div className="mt-2 text-3xl font-semibold text-slate-900 dark:text-white">{toDateLabel(activeRate?.effective_date)}</div>
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
-            <div className="text-sm font-medium text-slate-500">Cached Rate Records</div>
+            <div className="text-sm font-medium text-slate-500">{tr("Cached Rate Records")}</div>
             <div className="mt-2 text-3xl font-semibold text-slate-900 dark:text-white">{rows.length}</div>
           </div>
         </div>
@@ -237,7 +239,7 @@ export default function ExchangeRatesPage() {
       <Modal
         isOpen={formOpen}
         onClose={closeForm}
-        title={editing ? "Edit Exchange Rate" : "Create Exchange Rate"}
+        title={editing ? tr("Edit Exchange Rate") : tr("Create Exchange Rate")}
         size="lg"
       >
         <div className="space-y-4">
@@ -283,7 +285,7 @@ export default function ExchangeRatesPage() {
               onClick={closeForm}
               className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
             >
-              Cancel
+              {tr("Cancel")}
             </button>
             <button
               type="button"
@@ -293,7 +295,7 @@ export default function ExchangeRatesPage() {
               }}
               className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {saving ? "Saving..." : editing ? "Update Exchange Rate" : "Create Exchange Rate"}
+              {saving ? tr("Saving...") : editing ? tr("Update Exchange Rate") : tr("Create Exchange Rate")}
             </button>
           </div>
         </div>
@@ -305,7 +307,7 @@ export default function ExchangeRatesPage() {
         onConfirm={() => {
           void confirmDelete();
         }}
-        title="Delete Exchange Rate"
+        title={tr("Delete Exchange Rate")}
         message={`Are you sure you want to delete the rate ${pendingDelete ? formatExchangeRate(Number(pendingDelete.rate ?? 0)) : ""}?`}
       />
     </RequirePermission>

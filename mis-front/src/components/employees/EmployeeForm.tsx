@@ -1,6 +1,7 @@
 "use client";
 
 import type { Dispatch, SetStateAction } from "react";
+import { DocumentFileDropzone } from "@/components/documents/DocumentFileDropzone";
 import { AnimatePresence, motion } from "framer-motion";
 import { FormField } from "@/components/ui/FormField";
 import type {
@@ -152,6 +153,36 @@ export default function EmployeeForm({
                 type="date"
                 value={value.hire_date}
                 onChange={(v) => onChange((p) => ({ ...p, hire_date: String(v) }))}
+              />
+            </div>
+
+            <div className="mt-6 rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-[#2a2a3e] dark:bg-[#0a0a0f]">
+              <div>
+                <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Employee Documents</h3>
+                <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                  Attach contract files, ID documents, CVs, and other supporting employee documents.
+                </p>
+              </div>
+              <DocumentFileDropzone
+                files={value.attachment_files}
+                onFilesChange={(files) => onChange((p) => ({ ...p, attachment_files: files }))}
+                onRemoveFile={(index) =>
+                  onChange((p) => ({
+                    ...p,
+                    attachment_files: p.attachment_files.filter((_, currentIndex) => currentIndex !== index),
+                  }))
+                }
+                onClearFiles={() => onChange((p) => ({ ...p, attachment_files: [] }))}
+                disabled={submitting}
+                title="Drop employee documents here"
+                subtitle="Drag and drop multiple employee files, or browse from your device."
+                summaryTitle="Employee Attachment Summary"
+                summaryText="Each file is linked to this employee and kept offline-first until it can sync."
+                summaryDetails={[
+                  { label: "Files Ready", value: String(value.attachment_files.length) },
+                  { label: "Mode", value: "Offline-first document storage" },
+                ]}
+                emptyStateText="No employee documents selected yet."
               />
             </div>
 

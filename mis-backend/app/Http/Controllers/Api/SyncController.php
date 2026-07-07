@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\Account;
 use App\Models\Apartment;
+use App\Models\ApartmentQrAccessToken;
 use App\Models\ApartmentSale;
 use App\Models\ApartmentSaleFinancial;
 use App\Models\Customer;
@@ -12,6 +13,7 @@ use App\Models\Employee;
 use App\Models\ExchangeRate;
 use App\Models\Installment;
 use App\Models\InstallmentPayment;
+use App\Models\MunicipalityReceipt;
 use App\Models\Roles;
 use App\Models\SalaryAdvance;
 use App\Models\SalaryPayment;
@@ -27,18 +29,27 @@ use App\Models\PurchaseRequestItem;
 use App\Models\AssetRequest;
 use App\Models\AssetAssignment;
 use App\Models\Project;
+use App\Models\ProjectContract;
+use App\Models\ProjectContractPayment;
+use App\Models\Township;
+use App\Models\ApartmentAssignmentHistory;
 use App\Models\StockMovement;
 use App\Models\User;
 use App\Services\AccountLedgerService;
 use App\Services\ApartmentSaleFinancialService;
 use App\Services\EmployeeSalaryHistoryService;
 use App\Services\ExchangeRateService;
+use App\Services\InventoryRequestApprovalAlertService;
 use App\Services\MaterialStockService;
 use App\Services\MunicipalityWorkflowService;
+use App\Services\ProjectContractService;
 use App\Services\SaleApprovalAlertService;
 use App\Services\SaleCreatedFinanceAlertService;
 use App\Services\SalaryAdvanceBalanceService;
+use App\Support\ApartmentCodeGenerator;
+use App\Support\ApartmentAssignmentHistoryRecorder;
 use App\Support\ApartmentSaleCustomerAmounts;
+use App\Support\ApartmentSaleOwnershipResolver;
 use App\Models\SyncInbox;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\QueryException;
@@ -48,6 +59,7 @@ use Illuminate\Validation\Rule;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Hash;
 use Illuminate\Support\Str;
+use Spatie\Permission\PermissionRegistrar;
 
 class SyncController extends Controller
 {
@@ -61,6 +73,9 @@ class SyncController extends Controller
         private readonly ExchangeRateService $exchangeRateService,
         private readonly AccountLedgerService $accountLedgerService,
         private readonly SalaryAdvanceBalanceService $salaryAdvanceBalanceService,
+        private readonly InventoryRequestApprovalAlertService $inventoryApprovalAlerts,
+        private readonly ApartmentSaleOwnershipResolver $ownershipResolver,
+        private readonly ProjectContractService $projectContractService,
     )
     {
     }
@@ -69,7 +84,7 @@ class SyncController extends Controller
     {
         $validated = $request->validate([
             'idempotency_key' => ['required', 'string'],
-            'entity' => ['required', Rule::in(['customers', 'roles', 'users', 'apartments', 'apartment_sales', 'installments', 'apartment_sale_financials', 'employees', 'salary_advances', 'salary_payments', 'accounts', 'exchange_rates', 'projects', 'vendors', 'warehouses', 'materials', 'company_assets', 'material_requests', 'purchase_requests', 'asset_requests'])],
+            'entity' => ['required', Rule::in(['customers', 'roles', 'users', 'apartments', 'apartment_sales', 'apartment_sale_workflows', 'installments', 'apartment_sale_financials', 'municipality_receipts', 'employees', 'salary_advances', 'salary_payments', 'accounts', 'exchange_rates', 'projects', 'townships', 'vendors', 'project_contracts', 'project_contract_payments', 'warehouses', 'materials', 'company_assets', 'material_requests', 'purchase_requests', 'asset_requests'])],
             'uuid' => ['required', 'uuid'],
             'action' => ['required', 'in:create,update,delete'],
             'payload' => ['nullable', 'array'],
@@ -238,7 +253,7 @@ class SyncController extends Controller
             $request->validate([
                 'payload.base_currency' => ['nullable', Rule::in(['USD'])],
                 'payload.quote_currency' => ['nullable', Rule::in(['AFN'])],
-                'payload.rate' => ['required', 'numeric', 'gt:0'],
+                'payload.rate' => ['required', 'numeric', 'gt:1'],
                 'payload.source' => ['nullable', Rule::in(['manual', 'api'])],
                 'payload.effective_date' => ['nullable', 'date'],
                 'payload.is_active' => ['nullable', 'boolean'],
@@ -255,18 +270,58 @@ class SyncController extends Controller
                 'payload.status' => ['nullable', Rule::in(['planned', 'active', 'completed'])],
                 'payload.start_date' => ['nullable', 'date'],
                 'payload.end_date' => ['nullable', 'date', 'after_or_equal:payload.start_date'],
+                'payload.assigned_employee_ids' => ['nullable', 'array'],
+                'payload.assigned_employee_ids.*' => ['integer', 'min:1', Rule::exists('employees', 'id')],
             ]);
 
             return;
         }
 
-        
+        if ($entity === 'townships') {
+            $projectUuid = trim((string) ($request->input('payload.project_uuid') ?? ''));
+            $projectId = (int) ($request->input('payload.project_id') ?? 0);
+
+            if ($projectUuid !== '' && ($projectId <= 0 || !Project::withTrashed()->where('id', $projectId)->exists())) {
+                $resolvedProjectId = Project::withTrashed()->where('uuid', $projectUuid)->value('id');
+                if ($resolvedProjectId) {
+                    $request->merge([
+                        'payload' => array_merge((array) $request->input('payload', []), [
+                            'project_id' => (int) $resolvedProjectId,
+                        ]),
+                    ]);
+                }
+            }
+
+            $existing = Township::withTrashed()->where('uuid', $uuid)->first();
+            $resolvedProjectId = (int) ($request->input('payload.project_id') ?? 0);
+
+            $request->validate([
+                'payload.project_uuid' => ['nullable', 'uuid'],
+                'payload.project_id' => ['required', 'integer', 'min:1', Rule::exists('projects', 'id')],
+                'payload.code' => [
+                    'required',
+                    'string',
+                    'max:100',
+                    Rule::unique('townships', 'code')
+                        ->where(fn ($query) => $query->where('project_id', $resolvedProjectId))
+                        ->ignore($existing?->id),
+                ],
+                'payload.name' => ['required', 'string', 'max:255'],
+                'payload.location' => ['nullable', 'string', 'max:255'],
+                'payload.status' => ['nullable', Rule::in(['active', 'inactive'])],
+                'payload.notes' => ['nullable', 'string'],
+            ]);
+
+            return;
+        }
+
 
         if ($entity === 'vendors') {
             $existing = Vendor::withTrashed()->where('uuid', $uuid)->first();
 
             $request->validate([
                 'payload.name' => ['required', 'string', 'max:255'],
+                'payload.partner_type' => ['nullable', Rule::in(['supplier', 'contractor', 'subcontractor', 'service_provider', 'other'])],
                 'payload.phone' => ['nullable', 'string', 'max:50'],
                 'payload.email' => [
                     'nullable',
@@ -278,6 +333,72 @@ class SyncController extends Controller
                 ],
                 'payload.address' => ['nullable', 'string'],
                 'payload.status' => ['nullable', Rule::in(['active', 'inactive'])],
+            ]);
+
+            return;
+        }
+
+        if ($entity === 'project_contracts') {
+            if ($action === 'delete') {
+                return;
+            }
+
+            $existing = ProjectContract::withTrashed()->where('uuid', $uuid)->first();
+
+            $request->validate([
+                'payload.contract_number' => [
+                    'nullable',
+                    'string',
+                    'max:80',
+                    Rule::unique('project_contracts', 'contract_number')->ignore($existing?->id),
+                ],
+                'payload.contract_role' => ['required', Rule::in(['main_contractor', 'subcontractor'])],
+                'payload.parent_contract_id' => ['nullable', 'integer', 'min:1', Rule::exists('project_contracts', 'id')],
+                'payload.parent_contract_uuid' => ['nullable', 'uuid'],
+                'payload.project_id' => ['nullable', 'integer', 'min:1', Rule::exists('projects', 'id')],
+                'payload.project_uuid' => ['nullable', 'uuid'],
+                'payload.township_id' => ['nullable', 'integer', 'min:1', Rule::exists('townships', 'id')],
+                'payload.township_uuid' => ['nullable', 'uuid'],
+                'payload.apartment_id' => ['nullable', 'integer', 'min:1', Rule::exists('apartments', 'id')],
+                'payload.apartment_uuid' => ['nullable', 'uuid'],
+                'payload.contractor_id' => ['nullable', 'integer', 'min:1', Rule::exists('vendors', 'id')],
+                'payload.contractor_uuid' => ['nullable', 'uuid'],
+                'payload.contractor_name' => ['nullable', 'string', 'max:255'],
+                'payload.scope_type' => ['required', Rule::in(['project', 'township', 'apartment', 'service'])],
+                'payload.scope_description' => ['required', 'string', 'max:5000'],
+                'payload.contract_amount' => ['required', 'numeric', 'min:0.01'],
+                'payload.currency_code' => ['nullable', Rule::in(['USD', 'AFN'])],
+                'payload.retention_percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
+                'payload.advance_amount' => ['nullable', 'numeric', 'min:0'],
+                'payload.progress_percent' => ['nullable', 'numeric', 'min:0', 'max:100'],
+                'payload.status' => ['nullable', Rule::in(['draft', 'active', 'paused', 'completed', 'terminated'])],
+                'payload.start_date' => ['nullable', 'date'],
+                'payload.end_date' => ['nullable', 'date', 'after_or_equal:payload.start_date'],
+                'payload.notes' => ['nullable', 'string'],
+                'payload.attachments' => ['nullable', 'array'],
+            ]);
+
+            return;
+        }
+
+        if ($entity === 'project_contract_payments') {
+            if ($action === 'delete') {
+                return;
+            }
+
+            $request->validate([
+                'payload.contract_id' => ['nullable', 'integer', 'min:1', Rule::exists('project_contracts', 'id')],
+                'payload.project_contract_id' => ['nullable', 'integer', 'min:1', Rule::exists('project_contracts', 'id')],
+                'payload.contract_uuid' => ['required', 'uuid'],
+                'payload.payment_number' => ['nullable', 'string', 'max:80'],
+                'payload.amount' => ['required', 'numeric', 'min:0.01'],
+                'payload.currency_code' => ['nullable', Rule::in(['USD', 'AFN'])],
+                'payload.payment_date' => ['nullable', 'date'],
+                'payload.payment_method' => ['nullable', 'string', 'max:100'],
+                'payload.account_id' => ['nullable', 'integer', 'min:1', Rule::exists('accounts', 'id')],
+                'payload.account_uuid' => ['nullable', 'uuid'],
+                'payload.notes' => ['nullable', 'string'],
+                'payload.status' => ['nullable', Rule::in(['posted', 'void'])],
             ]);
 
             return;
@@ -492,23 +613,32 @@ class SyncController extends Controller
         }
 
         if ($entity === 'apartments') {
+            $this->resolveApartmentTownshipRelationPayload($request);
             $apartmentCode = trim((string) ($request->input('payload.apartment_code') ?? ''));
             $existing = Apartment::withTrashed()->where('uuid', $uuid)->first();
-            if (! $existing && $apartmentCode !== '') {
+            if ($action !== 'create' && ! $existing && $apartmentCode !== '') {
                 $existing = Apartment::withTrashed()->where('apartment_code', $apartmentCode)->first();
             }
 
             $request->validate([
+                'payload.project_uuid' => ['nullable', 'uuid'],
+                'payload.township_uuid' => ['nullable', 'uuid'],
+                'payload.project_id' => ['required', 'integer', 'min:1', Rule::exists('projects', 'id')],
+                'payload.township_id' => ['required', 'integer', 'min:1', Rule::exists('townships', 'id')],
                 'payload.apartment_code' => [
-                    'required',
+                    $action === 'create' ? 'nullable' : 'required',
                     'string',
                     'max:100',
-                    Rule::unique('apartments', 'apartment_code')
-                        ->ignore($existing?->id),
+                    ...($action === 'create'
+                        ? []
+                        : [
+                            Rule::unique('apartments', 'apartment_code')
+                                ->ignore($existing?->id),
+                        ]),
                 ],
                 'payload.total_price' => ['nullable', 'numeric', 'min:0'],
                 'payload.usage_type' => ['required', Rule::in(['residential', 'commercial'])],
-                'payload.block_number' => ['nullable', 'string', 'max:50'],
+                'payload.block_number' => ['required', 'string', 'max:50'],
                 'payload.unit_number' => ['required', 'string', 'max:50'],
                 'payload.floor_number' => ['nullable', 'string', 'max:50'],
                 'payload.bedrooms' => ['nullable', 'integer', 'min:0'],
@@ -528,14 +658,30 @@ class SyncController extends Controller
                 'payload.additional_info' => ['nullable', 'string'],
             ]);
 
+            $projectId = (int) ($request->input('payload.project_id') ?? 0);
+            $townshipId = (int) ($request->input('payload.township_id') ?? 0);
+            $townshipProjectId = Township::withTrashed()->where('id', $townshipId)->value('project_id');
+            if ($projectId > 0 && $townshipId > 0 && (int) $townshipProjectId !== $projectId) {
+                abort(422, 'The selected township does not belong to the selected project.');
+            }
+
             return;
         }
 
         if ($entity === 'apartment_sales') {
+            $this->resolveApartmentSaleRelationPayload($request);
+
             $request->validate([
                 'payload.sale_id' => ['nullable', 'string', 'max:30'],
                 'payload.apartment_id' => ['required', 'integer', 'min:1', Rule::exists('apartments', 'id')],
+                'payload.apartment_uuid' => ['nullable', 'uuid'],
                 'payload.customer_id' => ['required', 'integer', 'min:1', Rule::exists('customers', 'id')],
+                'payload.customer_uuid' => ['nullable', 'uuid'],
+                'payload.sale_kind' => ['nullable', Rule::in(['primary', 'resale'])],
+                'payload.previous_sale_id' => ['nullable', 'integer', 'min:1', Rule::exists('apartment_sales', 'id')],
+                'payload.previous_sale_uuid' => ['nullable', 'uuid'],
+                'payload.seller_customer_id' => ['nullable', 'integer', 'min:1', Rule::exists('customers', 'id')],
+                'payload.seller_customer_uuid' => ['nullable', 'uuid'],
                 'payload.sale_date' => ['required', 'date'],
                 'payload.total_price' => ['required', 'numeric', 'min:0.01'],
                 'payload.discount' => ['nullable', 'numeric', 'min:0'],
@@ -594,6 +740,31 @@ class SyncController extends Controller
             }
             return;
         }
+        if ($entity === 'apartment_sale_workflows') {
+            $request->validate([
+                'payload.sale_uuid' => ['required', 'uuid'],
+                'payload.workflow_action' => ['required', Rule::in(['approve', 'reject', 'handover_key', 'issue_deed', 'terminate'])],
+                'payload.reason' => ['nullable', 'string'],
+                'payload.status' => ['nullable', Rule::in(['terminated', 'defaulted'])],
+                'payload.vacated_at' => ['nullable', 'date'],
+                'payload.termination_charge' => ['nullable', 'numeric', 'min:0'],
+            ]);
+            return;
+        }
+        if ($entity === 'municipality_receipts') {
+            $request->validate([
+                'payload.uuid' => ['nullable', 'uuid'],
+                'payload.sale_uuid' => ['required', 'uuid'],
+                'payload.apartment_sale_id' => ['nullable', 'integer', 'min:1'],
+                'payload.amount' => ['required', 'numeric', 'min:0.01'],
+                'payload.payment_date' => ['nullable', 'date'],
+                'payload.payment_method' => ['nullable', Rule::in(['cash', 'bank', 'transfer', 'cheque'])],
+                'payload.receipt_no' => ['nullable', 'string', 'max:50'],
+                'payload.account_id' => ['nullable', 'integer', 'min:1', Rule::exists('accounts', 'id')],
+                'payload.notes' => ['nullable', 'string'],
+            ]);
+            return;
+        }
         if ($entity === 'salary_advances') {
             $request->validate([
                 'payload.employee_id' => ['required', 'integer', 'min:1', Rule::exists('employees', 'id')],
@@ -627,21 +798,31 @@ class SyncController extends Controller
             return;
         }
         if ($entity === 'installments') {
+            $this->resolveAccountRelationPayload($request);
+
             $request->validate([
-                'payload.apartment_sale_id' => ['required', 'integer', 'min:1', Rule::exists('apartment_sales', 'id')],
+                'payload.apartment_sale_id' => ['nullable', 'integer', 'min:1'],
+                'payload.sale_uuid' => ['nullable', 'uuid'],
                 'payload.installment_no' => ['required', 'integer', 'min:1'],
                 'payload.amount' => ['required', 'numeric', 'min:0'],
                 'payload.due_date' => ['required', 'date'],
                 'payload.paid_amount' => ['nullable', 'numeric', 'min:0'],
                 'payload.paid_date' => ['nullable', 'date'],
+                'payload.payment_uuid' => ['nullable', 'uuid'],
                 'payload.payment_amount' => ['nullable', 'numeric', 'min:0.01'],
                 'payload.account_id' => ['nullable', 'integer', 'min:1', Rule::exists('accounts', 'id')],
+                'payload.account_uuid' => ['nullable', 'uuid'],
                 'payload.payment_method' => ['nullable', 'string', 'max:30'],
                 'payload.reference_no' => ['nullable', 'string', 'max:100'],
                 'payload.notes' => ['nullable', 'string'],
                 'payload.status' => ['nullable', Rule::in(['pending', 'paid', 'overdue', 'cancelled'])],
                 'payload.updated_at' => ['nullable'],
             ]);
+            $saleId = (int) $request->input('payload.apartment_sale_id', 0);
+            $saleUuid = trim((string) $request->input('payload.sale_uuid', ''));
+            if ($saleId <= 0 && $saleUuid === '') {
+                abort(422, 'apartment_sale_id or sale_uuid is required for installments.');
+            }
             if ($request->filled('payload.payment_amount')) {
                 $request->validate([
                     'payload.account_id' => ['required', 'integer', 'min:1', Rule::exists('accounts', 'id')],
@@ -961,6 +1142,17 @@ class SyncController extends Controller
                 : $project->end_date;
             $project->save();
 
+            if (array_key_exists('assigned_employee_ids', $payload)) {
+                $employeeIds = collect((array) ($payload['assigned_employee_ids'] ?? []))
+                    ->map(fn ($id): int => (int) $id)
+                    ->filter(fn (int $id): bool => $id > 0)
+                    ->unique()
+                    ->values()
+                    ->all();
+
+                $project->assignedEmployees()->sync($employeeIds);
+            }
+
             return;
         }
 
@@ -988,6 +1180,14 @@ class SyncController extends Controller
             }
 
             $vendor->name = trim((string) ($payload['name'] ?? $vendor->name ?? ''));
+            if (array_key_exists('partner_type', $payload)) {
+                $partnerType = strtolower(trim((string) $payload['partner_type']));
+                $vendor->partner_type = in_array($partnerType, ['contractor', 'subcontractor', 'service_provider', 'other'], true)
+                    ? $partnerType
+                    : 'supplier';
+            } elseif (! $vendor->partner_type) {
+                $vendor->partner_type = 'supplier';
+            }
             $vendor->phone = array_key_exists('phone', $payload)
                 ? (trim((string) ($payload['phone'] ?? '')) !== '' ? trim((string) $payload['phone']) : null)
                 : $vendor->phone;
@@ -1004,6 +1204,30 @@ class SyncController extends Controller
             }
             $vendor->save();
 
+            return;
+        }
+
+        if ($entity === 'project_contracts') {
+            if ($action === 'delete') {
+                $this->projectContractService->deleteContract($uuid);
+                return;
+            }
+
+            $this->projectContractService->upsertContract($uuid, $payload);
+            return;
+        }
+
+        if ($entity === 'project_contract_payments') {
+            if ($action === 'delete' || (($payload['status'] ?? null) === 'void')) {
+                $payment = ProjectContractPayment::withTrashed()->where('uuid', $uuid)->first();
+                if ($payment && ! $payment->trashed()) {
+                    $this->projectContractService->voidPayment($uuid, $actorId > 0 ? $actorId : null);
+                }
+
+                return;
+            }
+
+            $this->projectContractService->postPayment($uuid, $payload, $actorId > 0 ? $actorId : null);
             return;
         }
 
@@ -1222,11 +1446,13 @@ class SyncController extends Controller
             }
 
             $materialRequest = MaterialRequest::withTrashed()->where('uuid', $uuid)->first();
+            $created = false;
             if (! $materialRequest) {
                 $materialRequest = new MaterialRequest();
                 $materialRequest->uuid = $uuid;
                 $materialRequest->request_no = 'MR-' . str_pad((string) ((int) MaterialRequest::withTrashed()->max('id') + 1), 6, '0', STR_PAD_LEFT);
                 $materialRequest->requested_at = now();
+                $created = true;
             } elseif ($materialRequest->trashed()) {
                 $materialRequest->restore();
             }
@@ -1256,6 +1482,14 @@ class SyncController extends Controller
                 ]);
             }
 
+            if ($created) {
+                $this->inventoryApprovalAlerts->notifyForMaterialRequest($materialRequest->fresh([
+                    'project',
+                    'warehouse',
+                    'requestedByEmployee',
+                ]));
+            }
+
             return;
         }
 
@@ -1270,11 +1504,13 @@ class SyncController extends Controller
             }
 
             $purchaseRequest = PurchaseRequest::withTrashed()->where('uuid', $uuid)->first();
+            $created = false;
             if (! $purchaseRequest) {
                 $purchaseRequest = new PurchaseRequest();
                 $purchaseRequest->uuid = $uuid;
                 $purchaseRequest->request_no = 'PR-' . str_pad((string) ((int) PurchaseRequest::withTrashed()->max('id') + 1), 6, '0', STR_PAD_LEFT);
                 $purchaseRequest->requested_at = now();
+                $created = true;
             } elseif ($purchaseRequest->trashed()) {
                 $purchaseRequest->restore();
             }
@@ -1347,6 +1583,15 @@ class SyncController extends Controller
                 ]);
             }
 
+            if ($created) {
+                $this->inventoryApprovalAlerts->notifyForPurchaseRequest($purchaseRequest->fresh([
+                    'project',
+                    'warehouse',
+                    'vendor',
+                    'requestedByEmployee',
+                ]));
+            }
+
             return;
         }
         if ($entity === 'asset_requests') {
@@ -1360,11 +1605,13 @@ class SyncController extends Controller
             }
 
             $assetRequest = AssetRequest::withTrashed()->where('uuid', $uuid)->first();
+            $created = false;
             if (! $assetRequest) {
                 $assetRequest = new AssetRequest();
                 $assetRequest->uuid = $uuid;
                 $assetRequest->request_no = 'AR-' . str_pad((string) ((int) AssetRequest::withTrashed()->max('id') + 1), 6, '0', STR_PAD_LEFT);
                 $assetRequest->requested_at = now();
+                $created = true;
             } elseif ($assetRequest->trashed()) {
                 $assetRequest->restore();
             }
@@ -1396,6 +1643,14 @@ class SyncController extends Controller
                 ? (trim((string) ($payload['notes'] ?? '')) !== '' ? trim((string) $payload['notes']) : null)
                 : $assetRequest->notes;
             $assetRequest->save();
+
+            if ($created) {
+                $this->inventoryApprovalAlerts->notifyForAssetRequest($assetRequest->fresh([
+                    'project',
+                    'requestedByEmployee',
+                    'requestedAsset',
+                ]));
+            }
 
             return;
         }
@@ -1563,6 +1818,7 @@ class SyncController extends Controller
                     ->values()
                     ->all();
                 $role->syncPermissions($permissionNames);
+                app(PermissionRegistrar::class)->forgetCachedPermissions();
             }
 
             return;
@@ -1696,6 +1952,55 @@ class SyncController extends Controller
             return;
         }
 
+        if ($entity === 'townships') {
+            if ($action === 'delete') {
+                $township = Township::withTrashed()->where('uuid', $uuid)->first();
+                if ($township && ! $township->trashed()) {
+                    $township->delete();
+                }
+
+                return;
+            }
+
+            $township = Township::withTrashed()->where('uuid', $uuid)->first();
+            if (! $township) {
+                $township = new Township();
+                $township->uuid = $uuid;
+            } elseif ($township->trashed()) {
+                $township->restore();
+            }
+
+            $projectUuid = trim((string) ($payload['project_uuid'] ?? ''));
+            $projectId = (int) ($payload['project_id'] ?? 0);
+            if ($projectUuid !== '' && ($projectId <= 0 || !Project::withTrashed()->where('id', $projectId)->exists())) {
+                $resolvedProjectId = Project::withTrashed()->where('uuid', $projectUuid)->value('id');
+                if ($resolvedProjectId) {
+                    $payload['project_id'] = (int) $resolvedProjectId;
+                }
+            }
+
+            $township->project_id = (int) ($payload['project_id'] ?? $township->project_id);
+            if (array_key_exists('code', $payload)) {
+                $township->code = strtoupper(trim((string) $payload['code']));
+            }
+            if (array_key_exists('name', $payload)) {
+                $township->name = trim((string) $payload['name']);
+            }
+            if (array_key_exists('location', $payload)) {
+                $township->location = $payload['location'] !== null ? trim((string) $payload['location']) ?: null : null;
+            }
+            if (array_key_exists('status', $payload)) {
+                $township->status = strtolower(trim((string) $payload['status'])) === 'inactive' ? 'inactive' : 'active';
+            }
+            if (array_key_exists('notes', $payload)) {
+                $township->notes = $payload['notes'] !== null ? trim((string) $payload['notes']) ?: null : null;
+            }
+
+            $township->save();
+
+            return;
+        }
+
         if ($entity === 'apartments') {
             if ($action === 'delete') {
                 $apartment = Apartment::withTrashed()->where('uuid', $uuid)->first();
@@ -1706,9 +2011,9 @@ class SyncController extends Controller
                 return;
             }
 
-            $apartmentCode = trim((string) ($payload['apartment_code'] ?? ''));
+            $apartmentCode = ApartmentCodeGenerator::normalize((string) ($payload['apartment_code'] ?? ''));
             $apartment = Apartment::withTrashed()->where('uuid', $uuid)->first();
-            if (! $apartment && $apartmentCode !== '') {
+            if ($action !== 'create' && ! $apartment && $apartmentCode !== '') {
                 $apartment = Apartment::withTrashed()->where('apartment_code', $apartmentCode)->first();
             }
 
@@ -1719,8 +2024,18 @@ class SyncController extends Controller
                 $apartment->restore();
             }
 
-            if (array_key_exists('apartment_code', $payload)) {
-                $apartment->apartment_code = (string) $payload['apartment_code'];
+            $previousProjectId = $apartment->exists ? (int) ($apartment->project_id ?? 0) : null;
+            $previousTownshipId = $apartment->exists ? (int) ($apartment->township_id ?? 0) : null;
+            $payload = $this->resolveApartmentTownshipRelationArray($payload);
+
+            if (array_key_exists('project_id', $payload)) {
+                $apartment->project_id = $payload['project_id'] !== null ? (int) $payload['project_id'] : null;
+            }
+            if (array_key_exists('township_id', $payload)) {
+                $apartment->township_id = $payload['township_id'] !== null ? (int) $payload['township_id'] : null;
+            }
+            if (array_key_exists('apartment_code', $payload) || ! $apartment->apartment_code) {
+                $apartment->apartment_code = ApartmentCodeGenerator::ensureUnique($apartmentCode, $apartment->uuid);
             }
             if (array_key_exists('total_price', $payload)) {
                 $apartment->total_price = $payload['total_price'] !== null ? max(0, (float) $payload['total_price']) : 0;
@@ -1785,6 +2100,21 @@ class SyncController extends Controller
 
             $apartment->save();
 
+            if (
+                $action === 'create' ||
+                $previousProjectId !== (int) ($apartment->project_id ?? 0) ||
+                $previousTownshipId !== (int) ($apartment->township_id ?? 0)
+            ) {
+                ApartmentAssignmentHistoryRecorder::record(
+                    $apartment->fresh(['project', 'township']),
+                    $actorId > 0 ? $actorId : null,
+                    $action === 'create' ? 'created' : 'reassigned',
+                    $previousProjectId ?: null,
+                    $previousTownshipId ?: null,
+                    $action === 'create' ? 'Apartment created through offline sync.' : 'Apartment township assignment updated through offline sync.',
+                );
+            }
+
             ApartmentQrAccessToken::query()->firstOrCreate(
                 ['apartment_id' => $apartment->id],
                 [
@@ -1843,9 +2173,19 @@ class SyncController extends Controller
             }
 
             $normalized = $this->normalizeApartmentSalePayload($payload);
+            $normalized = $this->ownershipResolver->prepareSalePayload($normalized, $sale->exists ? $sale : null);
             if ($action === 'create') {
-                $normalized['status'] = 'pending';
-                $normalized['approved_at'] = null;
+                $requestedStatus = strtolower(trim((string) ($normalized['status'] ?? 'pending')));
+                if ($requestedStatus === 'approved') {
+                    $normalized['status'] = 'approved';
+                    $normalized['approved_at'] = !empty($normalized['approved_at']) ? $normalized['approved_at'] : now()->toDateTimeString();
+                } elseif ($requestedStatus === 'cancelled') {
+                    $normalized['status'] = 'cancelled';
+                    $normalized['approved_at'] = null;
+                } else {
+                    $normalized['status'] = 'pending';
+                    $normalized['approved_at'] = null;
+                }
             }
             $state = $this->resolveSaleMutationState($sale);
 
@@ -1915,11 +2255,123 @@ class SyncController extends Controller
                 }
             });
 
-            if ($action === 'create' && $createdNewSale) {
+            if ($action === 'create' && $createdNewSale && $this->isPendingApartmentSaleStatus($sale->status)) {
                 $this->saleApprovalAlerts->notifyAdmins(
                     $sale->fresh(['customer:id,name', 'apartment:id,apartment_code,unit_number'])
                 );
             }
+
+            return;
+        }
+
+        if ($entity === 'apartment_sale_workflows') {
+            $saleUuid = trim((string) ($payload['sale_uuid'] ?? $uuid));
+            $workflowAction = strtolower(trim((string) ($payload['workflow_action'] ?? '')));
+            $sale = ApartmentSale::query()->with(['apartment', 'installments'])->where('uuid', $saleUuid)->first();
+            if (! $sale) {
+                abort(422, 'Apartment sale not found for workflow sync.');
+            }
+
+            DB::transaction(function () use ($sale, $workflowAction, $payload, $actorId): void {
+                $freshSale = $sale->fresh(['apartment', 'installments']);
+                $status = strtolower(trim((string) ($freshSale->status ?? '')));
+
+                if ($workflowAction === 'approve') {
+                    if (in_array($status, ['cancelled', 'terminated', 'defaulted'], true)) {
+                        abort(409, 'Cancelled/terminated/defaulted sales cannot be approved.');
+                    }
+                    if ($status !== 'approved') {
+                        if ($status !== 'pending') {
+                            abort(409, 'Only pending apartment sales can be approved.');
+                        }
+                        $freshSale->status = 'approved';
+                        $freshSale->approved_at = now();
+                        if ($actorId > 0) {
+                            $freshSale->user_id = $actorId;
+                        }
+                        $freshSale->save();
+                    }
+                    $financial = $this->financials->recalculateForSale($freshSale->fresh());
+                    $this->workflow->ensurePaymentLetter($freshSale->fresh(), $financial);
+                    return;
+                }
+
+                if ($workflowAction === 'reject') {
+                    if ($status !== 'pending') {
+                        abort(409, 'Only pending apartment sales can be rejected.');
+                    }
+                    $hasPaidInstallments = $freshSale->installments()->where('paid_amount', '>', 0)->exists();
+                    if ($hasPaidInstallments) {
+                        abort(409, 'Sales with recorded payments cannot be rejected.');
+                    }
+                    $freshSale->status = 'cancelled';
+                    $freshSale->approved_at = null;
+                    $freshSale->save();
+                    Installment::query()
+                        ->where('apartment_sale_id', $freshSale->id)
+                        ->update(['status' => 'cancelled', 'updated_at' => now()]);
+                    $this->financials->recalculateForSale($freshSale->fresh());
+                    return;
+                }
+
+                if ($workflowAction === 'handover_key') {
+                    if ($status === 'pending') {
+                        abort(409, 'Admin approval is required before key handover.');
+                    }
+                    if (in_array($status, ['cancelled', 'terminated', 'defaulted'], true)) {
+                        abort(409, 'Cannot hand over keys for cancelled/terminated/defaulted sale.');
+                    }
+                    $freshSale->key_handover_status = 'handed_over';
+                    $freshSale->key_handover_at = now();
+                    if ($actorId > 0) {
+                        $freshSale->key_handover_by = $actorId;
+                    }
+                    if (!$freshSale->possession_start_date) {
+                        $freshSale->possession_start_date = now()->toDateString();
+                    }
+                    $freshSale->save();
+                    return;
+                }
+
+                if ($workflowAction === 'issue_deed') {
+                    if ($status === 'pending') {
+                        abort(409, 'Admin approval is required before deed workflow can continue.');
+                    }
+                    if (in_array($status, ['cancelled', 'terminated', 'defaulted'], true)) {
+                        abort(409, 'Cannot issue deed for cancelled/terminated/defaulted sale.');
+                    }
+                    $financial = $this->financials->recalculateForSale($freshSale->fresh());
+                    $installments = $freshSale->installments()->get();
+                    if (ApartmentSaleCustomerAmounts::hasUnpaidInstallments($freshSale, $installments)) {
+                        abort(409, 'Deed cannot be issued until all installments are fully paid.');
+                    }
+                    if ((float) $financial->customer_debt > 0.0001) {
+                        abort(409, 'Deed cannot be issued while customer debt is remaining.');
+                    }
+                    if ((float) $financial->remaining_municipality > 0.0001) {
+                        abort(409, 'Deed cannot be issued until municipality share is fully settled.');
+                    }
+                    $freshSale->status = 'completed';
+                    $freshSale->deed_status = 'issued';
+                    $freshSale->deed_issued_at = now();
+                    if ($actorId > 0) {
+                        $freshSale->deed_issued_by = $actorId;
+                    }
+                    if (strtolower(trim((string) ($freshSale->key_handover_status ?? ''))) !== 'handed_over') {
+                        $freshSale->key_handover_status = 'handed_over';
+                        $freshSale->key_handover_at = now();
+                        if ($actorId > 0) {
+                            $freshSale->key_handover_by = $actorId;
+                        }
+                    }
+                    if (!$freshSale->possession_start_date) {
+                        $freshSale->possession_start_date = now()->toDateString();
+                    }
+                    $freshSale->save();
+                    $this->ownershipResolver->transferOwnershipToSale($freshSale);
+                    return;
+                }
+            });
 
             return;
         }
@@ -1976,6 +2428,35 @@ class SyncController extends Controller
             return;
         }
 
+        if ($entity === 'municipality_receipts') {
+            if ($action === 'delete') {
+                return;
+            }
+
+            $receiptUuid = trim((string) ($payload['uuid'] ?? $uuid));
+            if ($receiptUuid !== '' && MunicipalityReceipt::query()->where('uuid', $receiptUuid)->exists()) {
+                return;
+            }
+
+            $saleUuid = trim((string) ($payload['sale_uuid'] ?? ''));
+            $sale = ApartmentSale::query()->where('uuid', $saleUuid)->first();
+            if (!$sale) {
+                abort(422, 'Apartment sale not found for municipality receipt.');
+            }
+
+            $this->workflow->recordReceipt($sale, [
+                'uuid' => $receiptUuid !== '' ? $receiptUuid : null,
+                'amount' => $payload['amount'] ?? 0,
+                'payment_date' => $payload['payment_date'] ?? null,
+                'payment_method' => $payload['payment_method'] ?? 'cash',
+                'receipt_no' => $payload['receipt_no'] ?? null,
+                'account_id' => $payload['account_id'] ?? null,
+                'notes' => $payload['notes'] ?? null,
+            ], $actorId > 0 ? $actorId : null);
+
+            return;
+        }
+
         if ($entity === 'installments') {
             if ($action === 'delete') {
                 $installment = Installment::query()->with('sale')->where('uuid', $uuid)->first();
@@ -2012,8 +2493,27 @@ class SyncController extends Controller
                             ->first();
                     }
 
+                    if (! $installment && !empty($payload['sale_uuid']) && isset($payload['installment_no'])) {
+                        $saleForInstallment = ApartmentSale::query()
+                            ->where('uuid', (string) $payload['sale_uuid'])
+                            ->first();
+                        if ($saleForInstallment) {
+                            $installment = Installment::query()
+                                ->with('sale')
+                                ->where('apartment_sale_id', $saleForInstallment->id)
+                                ->where('installment_no', max(1, (int) $payload['installment_no']))
+                                ->lockForUpdate()
+                                ->first();
+                        }
+                    }
+
                     if (! $installment) {
                         abort(422, 'Installment not found for offline payment sync.');
+                    }
+
+                    $paymentUuid = trim((string) ($payload['payment_uuid'] ?? ''));
+                    if ($paymentUuid !== '' && InstallmentPayment::query()->where('uuid', $paymentUuid)->exists()) {
+                        return;
                     }
 
                     $installment->loadMissing('sale.installments');
@@ -2065,7 +2565,7 @@ class SyncController extends Controller
                     $installment->save();
 
                     $payment = InstallmentPayment::query()->create([
-                        'uuid' => (string) Str::uuid(),
+                        'uuid' => $paymentUuid !== '' ? $paymentUuid : (string) Str::uuid(),
                         'installment_id' => $installment->id,
                         'amount' => $applied,
                         'payment_date' => CarbonImmutable::parse($paidDate)->toDateTimeString(),
@@ -2129,6 +2629,20 @@ class SyncController extends Controller
                     ->first();
             }
 
+            if (! $installment && !empty($payload['sale_uuid']) && isset($payload['installment_no'])) {
+                $saleForInstallment = ApartmentSale::query()
+                    ->where('uuid', (string) $payload['sale_uuid'])
+                    ->first();
+                if ($saleForInstallment) {
+                    $payload['apartment_sale_id'] = $saleForInstallment->id;
+                    $installment = Installment::query()
+                        ->with('sale')
+                        ->where('apartment_sale_id', $saleForInstallment->id)
+                        ->where('installment_no', max(1, (int) $payload['installment_no']))
+                        ->first();
+                }
+            }
+
             if (! $installment) {
                 $installment = new Installment();
                 $installment->uuid = $uuid;
@@ -2182,6 +2696,111 @@ class SyncController extends Controller
                 }
             }
         }
+    }
+
+    private function resolveApartmentTownshipRelationPayload(Request $request): void
+    {
+        $payload = $request->input('payload', []);
+        if (!is_array($payload)) {
+            return;
+        }
+
+        $payload = $this->resolveApartmentTownshipRelationArray($payload);
+        $request->merge(['payload' => $payload]);
+    }
+
+    private function resolveApartmentTownshipRelationArray(array $payload): array
+    {
+        $projectUuid = trim((string) ($payload['project_uuid'] ?? ''));
+        $projectId = (int) ($payload['project_id'] ?? 0);
+        if ($projectUuid !== '' && ($projectId <= 0 || !Project::withTrashed()->where('id', $projectId)->exists())) {
+            $resolvedProjectId = Project::withTrashed()->where('uuid', $projectUuid)->value('id');
+            if ($resolvedProjectId) {
+                $payload['project_id'] = (int) $resolvedProjectId;
+            }
+        }
+
+        $townshipUuid = trim((string) ($payload['township_uuid'] ?? ''));
+        $townshipId = (int) ($payload['township_id'] ?? 0);
+        if ($townshipUuid !== '' && ($townshipId <= 0 || !Township::withTrashed()->where('id', $townshipId)->exists())) {
+            $resolvedTownship = Township::withTrashed()->where('uuid', $townshipUuid)->first();
+            if ($resolvedTownship) {
+                $payload['township_id'] = (int) $resolvedTownship->id;
+                $payload['project_id'] = (int) $resolvedTownship->project_id;
+            }
+        } elseif ($townshipId > 0) {
+            $resolvedTownship = Township::withTrashed()->find($townshipId);
+            if ($resolvedTownship) {
+                $payload['project_id'] = (int) $resolvedTownship->project_id;
+            }
+        }
+
+        return $payload;
+    }
+
+    private function resolveApartmentSaleRelationPayload(Request $request): void
+    {
+        $payload = $request->input('payload', []);
+        if (!is_array($payload)) {
+            return;
+        }
+
+        $customerUuid = trim((string) ($payload['customer_uuid'] ?? ''));
+        $customerId = (int) ($payload['customer_id'] ?? 0);
+        if ($customerUuid !== '' && ($customerId <= 0 || !Customer::withTrashed()->where('id', $customerId)->exists())) {
+            $resolvedCustomerId = Customer::withTrashed()->where('uuid', $customerUuid)->value('id');
+            if ($resolvedCustomerId) {
+                $payload['customer_id'] = (int) $resolvedCustomerId;
+            }
+        }
+
+        $apartmentUuid = trim((string) ($payload['apartment_uuid'] ?? ''));
+        $apartmentId = (int) ($payload['apartment_id'] ?? 0);
+        if ($apartmentUuid !== '' && ($apartmentId <= 0 || !Apartment::withTrashed()->where('id', $apartmentId)->exists())) {
+            $resolvedApartmentId = Apartment::withTrashed()->where('uuid', $apartmentUuid)->value('id');
+            if ($resolvedApartmentId) {
+                $payload['apartment_id'] = (int) $resolvedApartmentId;
+            }
+        }
+
+        $previousSaleUuid = trim((string) ($payload['previous_sale_uuid'] ?? ''));
+        $previousSaleId = (int) ($payload['previous_sale_id'] ?? 0);
+        if ($previousSaleUuid !== '' && ($previousSaleId <= 0 || !ApartmentSale::withTrashed()->where('id', $previousSaleId)->exists())) {
+            $resolvedPreviousSaleId = ApartmentSale::withTrashed()->where('uuid', $previousSaleUuid)->value('id');
+            if ($resolvedPreviousSaleId) {
+                $payload['previous_sale_id'] = (int) $resolvedPreviousSaleId;
+            }
+        }
+
+        $sellerCustomerUuid = trim((string) ($payload['seller_customer_uuid'] ?? ''));
+        $sellerCustomerId = (int) ($payload['seller_customer_id'] ?? 0);
+        if ($sellerCustomerUuid !== '' && ($sellerCustomerId <= 0 || !Customer::withTrashed()->where('id', $sellerCustomerId)->exists())) {
+            $resolvedSellerCustomerId = Customer::withTrashed()->where('uuid', $sellerCustomerUuid)->value('id');
+            if ($resolvedSellerCustomerId) {
+                $payload['seller_customer_id'] = (int) $resolvedSellerCustomerId;
+            }
+        }
+
+        $request->merge(['payload' => $payload]);
+    }
+
+    private function resolveAccountRelationPayload(Request $request): void
+    {
+        $payload = $request->input('payload', []);
+        if (!is_array($payload)) {
+            return;
+        }
+
+        $accountUuid = trim((string) ($payload['account_uuid'] ?? ''));
+        $accountId = (int) ($payload['account_id'] ?? 0);
+        if ($accountUuid !== '' && ($accountId <= 0 || !Account::withTrashed()->where('id', $accountId)->exists())) {
+            $resolvedAccountId = Account::withTrashed()->where('uuid', $accountUuid)->value('id');
+            if ($resolvedAccountId) {
+                $payload['account_id'] = (int) $resolvedAccountId;
+            }
+        }
+
+        $request->merge(['payload' => $payload]);
     }
 
     private function normalizeApartmentSalePayload(array $payload): array
@@ -2242,6 +2861,12 @@ class SyncController extends Controller
             'sale_id' => isset($payload['sale_id']) ? trim((string) $payload['sale_id']) : null,
             'apartment_id' => (int) ($payload['apartment_id'] ?? 0),
             'customer_id' => (int) ($payload['customer_id'] ?? 0),
+            'sale_kind' => isset($payload['sale_kind']) ? strtolower(trim((string) $payload['sale_kind'])) : 'primary',
+            'previous_sale_id' => isset($payload['previous_sale_id']) ? (int) $payload['previous_sale_id'] : null,
+            'seller_customer_id' => isset($payload['seller_customer_id']) ? (int) $payload['seller_customer_id'] : null,
+            'ownership_sequence' => isset($payload['ownership_sequence']) ? max(1, (int) $payload['ownership_sequence']) : null,
+            'ownership_started_at' => $payload['ownership_started_at'] ?? null,
+            'ownership_ended_at' => $payload['ownership_ended_at'] ?? null,
             'sale_date' => (string) ($payload['sale_date'] ?? now()->toDateString()),
             'total_price' => $totalPrice,
             'discount' => $discount,
@@ -2489,6 +3114,9 @@ class SyncController extends Controller
 
         return
             $saleIdChanged ||
+            (string) ($sale->sale_kind ?? 'primary') !== (string) ($incoming['sale_kind'] ?? 'primary') ||
+            (int) ($sale->previous_sale_id ?? 0) !== (int) ($incoming['previous_sale_id'] ?? 0) ||
+            (int) ($sale->seller_customer_id ?? 0) !== (int) ($incoming['seller_customer_id'] ?? 0) ||
             (int) ($sale->apartment_id ?? 0) !== (int) ($incoming['apartment_id'] ?? 0) ||
             (int) ($sale->customer_id ?? 0) !== (int) ($incoming['customer_id'] ?? 0) ||
             $this->toDateString($sale->sale_date) !== $this->toDateString($incoming['sale_date'] ?? null) ||
@@ -2549,5 +3177,3 @@ class SyncController extends Controller
         return strtolower(trim((string) ($status ?? ''))) === 'pending';
     }
 }
-
-

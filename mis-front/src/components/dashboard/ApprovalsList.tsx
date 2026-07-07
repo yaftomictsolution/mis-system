@@ -5,6 +5,8 @@ import { motion } from 'framer-motion'
 import { ArrowUpRight, FileText } from 'lucide-react'
 import Link from 'next/link'
 import type { DashboardApproval, DashboardApprovalQueue } from './useDashboardData'
+import { useLanguage } from '../../../app/context/LanguageContext'
+import { translateUiText } from '@/lib/uiTranslations'
 
 type ApprovalsListProps = {
   approvals: DashboardApproval[]
@@ -13,6 +15,7 @@ type ApprovalsListProps = {
 }
 
 export function ApprovalsList({ approvals, approvalQueues = [], preferredQueueKey = null }: ApprovalsListProps) {
+  const { isDari } = useLanguage()
   const availableQueues = useMemo(
     () => approvalQueues.filter((queue) => queue.count > 0 || queue.items.length > 0 || queue.emptyText),
     [approvalQueues],
@@ -40,7 +43,7 @@ export function ApprovalsList({ approvals, approvalQueues = [], preferredQueueKe
   const activeQueue = availableQueues.find((queue) => queue.key === activeQueueKey) ?? availableQueues[0]
   const items = activeQueue ? activeQueue.items : approvals
   const totalCount = activeQueue ? activeQueue.count : approvals.length
-  const emptyText = activeQueue?.emptyText || 'No pending approvals.'
+  const emptyText = translateUiText(activeQueue?.emptyText || 'No pending approvals.', isDari)
 
   return (
     <motion.div
@@ -52,7 +55,7 @@ export function ApprovalsList({ approvals, approvalQueues = [], preferredQueueKe
       <div className="p-6 border-b border-slate-200 dark:border-[#2a2a3e] space-y-4">
         <div className="flex justify-between items-center">
           <div className="flex items-center gap-2">
-            <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Workflow Queue</h3>
+            <h3 className="text-lg font-semibold text-slate-900 dark:text-white">{translateUiText('Workflow Queue', isDari)}</h3>
             <span className="bg-orange-100 dark:bg-orange-500/10 text-orange-600 dark:text-orange-400 border border-orange-200 dark:border-orange-500/20 text-xs font-bold px-2 py-0.5 rounded-full">
               {totalCount}
             </span>
@@ -74,14 +77,14 @@ export function ApprovalsList({ approvals, approvalQueues = [], preferredQueueKe
                         : 'border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-[#2a2a3e] dark:bg-[#1a1a2e] dark:text-slate-300 dark:hover:bg-[#2a2a3e]'
                     }`}
                   >
-                    <span>{queue.label}</span>
+                    <span>{translateUiText(queue.label, isDari)}</span>
                     <span className="rounded-full bg-black/5 px-2 py-0.5 text-[11px] dark:bg-white/10">{queue.count}</span>
                   </button>
                 )
               })}
             </div>
             {activeQueue?.helperText && (
-              <p className="text-xs text-slate-500 dark:text-slate-400">{activeQueue.helperText}</p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">{translateUiText(activeQueue.helperText, isDari)}</p>
             )}
           </div>
         )}
@@ -101,16 +104,16 @@ export function ApprovalsList({ approvals, approvalQueues = [], preferredQueueKe
               </div>
               <div>
                 <p className="text-sm font-medium text-slate-700 dark:text-slate-200 group-hover:text-slate-900 dark:group-hover:text-white transition-colors">
-                  {item.desc}
+                  {translateUiText(item.desc, isDari)}
                 </p>
-                <p className="text-xs text-slate-500 mt-0.5">By {item.requester} - {item.time}</p>
+                <p className="text-xs text-slate-500 mt-0.5">{translateUiText('By', isDari)} {item.requester} - {item.time}</p>
               </div>
             </div>
             <Link
               href={item.href ?? '/apartment-sales'}
               className="inline-flex items-center gap-1 rounded-md border border-slate-200 bg-white px-2.5 py-1.5 text-xs font-medium text-slate-600 transition-colors hover:bg-slate-50 hover:text-slate-900 dark:border-[#2a2a3e] dark:bg-[#1a1a2e] dark:text-slate-300 dark:hover:bg-[#2a2a3e] dark:hover:text-white"
             >
-              {item.actionLabel ?? 'Review'} <ArrowUpRight size={14} />
+              {translateUiText(item.actionLabel ?? 'Review', isDari)} <ArrowUpRight size={14} />
             </Link>
           </motion.div>
         ))}

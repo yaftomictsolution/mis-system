@@ -106,4 +106,5 @@ class AccountTransactionController extends Controller
             'updated_at' => optional($transaction->updated_at)->toISOString(),
         ];
     }
+
 }

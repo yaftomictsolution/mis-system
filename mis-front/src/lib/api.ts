@@ -1,4 +1,5 @@
 import axios, { type AxiosError } from "axios";
+import { clearOfflineAccounts } from "@/store/auth/offlineAccounts";
 
 export const OFFLINE_SESSION_TOKEN = "offline-token";
 
@@ -26,6 +27,7 @@ export function clearPersistedAuthSession(options?: { clearOfflineCredentials?: 
     localStorage.removeItem("cred_hash");
     localStorage.removeItem("offline_token");
     localStorage.removeItem("offline_user");
+    clearOfflineAccounts();
   }
 }
 

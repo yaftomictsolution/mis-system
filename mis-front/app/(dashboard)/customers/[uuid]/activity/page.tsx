@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useParams } from "next/navigation";
 import RequirePermission from "@/components/auth/RequirePermission";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { useLanguage } from "../../../../context/LanguageContext";
 import { db, type ApartmentSaleRow, type CustomerRow, type InstallmentRow } from "@/db/localDB";
 import { subscribeAppEvent } from "@/lib/appEvents";
 import { apartmentSalePullToLocal } from "@/modules/apartment-sales/apartment-sales.repo";
@@ -23,6 +24,12 @@ const toDate = (value: number | null | undefined): string => {
   return new Date(value).toLocaleDateString();
 };
 
+const humanize = (value: string | null | undefined): string => {
+  const text = String(value ?? "").trim();
+  if (!text) return "-";
+  return text.replaceAll("_", " ").replace(/\b\w/g, (letter) => letter.toUpperCase());
+};
+
 type ActivityData = {
   customer: CustomerRow | null;
   sales: ApartmentSaleRow[];
@@ -31,6 +38,7 @@ type ActivityData = {
 };
 
 export default function CustomerActivityPage() {
+  const { tr } = useLanguage();
   const params = useParams<{ uuid?: string | string[] }>();
   const customerUuid = useMemo(() => {
     const raw = params?.uuid;
@@ -112,7 +120,7 @@ export default function CustomerActivityPage() {
 
   const refresh = useCallback(async () => {
     if (!customerUuid) {
-      setError("Customer id is missing.");
+      setError(tr("Customer id is missing."));
       setLoading(false);
       return;
     }
@@ -126,11 +134,11 @@ export default function CustomerActivityPage() {
       } catch {}
       applyData(await loadLocal());
     } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : "Failed to load customer activity.");
+      setError(err instanceof Error ? tr(err.message) : tr("Failed to load customer activity."));
     } finally {
       setLoading(false);
     }
-  }, [applyData, customerUuid, loadLocal]);
+  }, [applyData, customerUuid, loadLocal, tr]);
 
   useEffect(() => {
     void refresh();
@@ -179,7 +187,7 @@ export default function CustomerActivityPage() {
     const popup = window.open("", "_blank", "width=1100,height=800");
     if (!popup) return;
 
-    const title = customer?.name ? `Customer Activity - ${customer.name}` : "Customer Activity";
+    const title = customer?.name ? `${tr("Customer Activity Report")} - ${customer.name}` : tr("Customer Activity Report");
     const printedAt = new Date().toLocaleString();
     popup.document.open();
     popup.document.write(`
@@ -205,7 +213,7 @@ export default function CustomerActivityPage() {
         </head>
         <body>
           <h1>${title}</h1>
-          <p class="meta">Printed at: ${printedAt}</p>
+          <p class="meta">${tr("Printed at:")} ${printedAt}</p>
           ${area.innerHTML}
         </body>
       </html>
@@ -214,32 +222,32 @@ export default function CustomerActivityPage() {
     popup.focus();
     popup.print();
     popup.close();
-  }, [customer?.name]);
+  }, [customer?.name, tr]);
 
   return (
     <RequirePermission permission="customers.view">
       <div className="mx-auto max-w-[1600px] p-6 lg:p-8">
-        <PageHeader title="Customer Activity Report" subtitle={customer ? customer.name : "Loading customer..."}>
+        <PageHeader title={tr("Customer Activity Report")} subtitle={customer ? customer.name : tr("Loading customer...")}>
           <div className="flex items-center gap-2 print:hidden">
             <Link
               href="/customers"
               className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100"
             >
-              Back
+              {tr("Back")}
             </Link>
             <button
               type="button"
               onClick={printPage}
               className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700"
             >
-              Print
+              {tr("Print")}
             </button>
           </div>
         </PageHeader>
 
         {loading ? (
           <div className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-500 dark:border-[#2a2a3e] dark:bg-[#12121a] dark:text-slate-300">
-            Loading customer activity...
+            {tr("Loading customer activity...")}
           </div>
         ) : error ? (
           <div className="rounded-xl border border-red-200 bg-white p-6 text-sm text-red-600 dark:border-red-500/30 dark:bg-[#12121a]">
@@ -247,50 +255,50 @@ export default function CustomerActivityPage() {
           </div>
         ) : !customer ? (
           <div className="rounded-xl border border-red-200 bg-white p-6 text-sm text-red-600 dark:border-red-500/30 dark:bg-[#12121a]">
-            Customer not found.
+            {tr("Customer not found.")}
           </div>
         ) : (
           <div ref={printAreaRef} className="space-y-6">
             <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
               <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
-                <div className="text-xs text-slate-500 dark:text-slate-400">Contracts</div>
+                <div className="text-xs text-slate-500 dark:text-slate-400">{tr("Contracts")}</div>
                 <div className="mt-1 text-2xl font-semibold text-slate-900 dark:text-white">{totals.totalContracts}</div>
               </div>
               <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
-                <div className="text-xs text-slate-500 dark:text-slate-400">Installments</div>
+                <div className="text-xs text-slate-500 dark:text-slate-400">{tr("Installments")}</div>
                 <div className="mt-1 text-2xl font-semibold text-slate-900 dark:text-white">{totals.totalInstallments}</div>
               </div>
               <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
-                <div className="text-xs text-slate-500 dark:text-slate-400">Paid Amount</div>
+                <div className="text-xs text-slate-500 dark:text-slate-400">{tr("Paid Amount")}</div>
                 <div className="mt-1 text-2xl font-semibold text-emerald-600">{money(totals.totalPaid)}</div>
               </div>
               <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
-                <div className="text-xs text-slate-500 dark:text-slate-400">Remaining Amount</div>
+                <div className="text-xs text-slate-500 dark:text-slate-400">{tr("Remaining Amount")}</div>
                 <div className="mt-1 text-2xl font-semibold text-amber-600">{money(totals.totalRemaining)}</div>
               </div>
             </div>
 
             <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
-              <h2 className="mb-3 text-base font-semibold text-slate-900 dark:text-white">Sales / Contracts</h2>
+              <h2 className="mb-3 text-base font-semibold text-slate-900 dark:text-white">{tr("Sales / Contracts")}</h2>
               <div className="overflow-x-auto">
                 <table className="min-w-full text-sm">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-600 dark:border-[#2a2a3e] dark:bg-[#171724] dark:text-slate-300">
-                      <th className="px-3 py-2 font-semibold">Sale ID</th>
-                      <th className="px-3 py-2 font-semibold">Apartment</th>
-                      <th className="px-3 py-2 font-semibold">Date</th>
-                      <th className="px-3 py-2 font-semibold">Payment</th>
-                      <th className="px-3 py-2 font-semibold">Status</th>
-                      <th className="px-3 py-2 font-semibold">Key</th>
-                      <th className="px-3 py-2 font-semibold">Deed</th>
-                      <th className="px-3 py-2 text-right font-semibold">Net</th>
+                      <th className="px-3 py-2 font-semibold">{tr("Sale ID")}</th>
+                      <th className="px-3 py-2 font-semibold">{tr("Apartment")}</th>
+                      <th className="px-3 py-2 font-semibold">{tr("Date")}</th>
+                      <th className="px-3 py-2 font-semibold">{tr("Payment")}</th>
+                      <th className="px-3 py-2 font-semibold">{tr("Status")}</th>
+                      <th className="px-3 py-2 font-semibold">{tr("Key")}</th>
+                      <th className="px-3 py-2 font-semibold">{tr("Deed")}</th>
+                      <th className="px-3 py-2 text-right font-semibold">{tr("Net")}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {sales.length === 0 ? (
                       <tr>
                         <td colSpan={8} className="px-3 py-4 text-center text-slate-500 dark:text-slate-400">
-                          No contracts found for this customer.
+                          {tr("No contracts found for this customer.")}
                         </td>
                       </tr>
                     ) : (
@@ -303,13 +311,13 @@ export default function CustomerActivityPage() {
                             {sale.sale_id || sale.uuid.slice(0, 8).toUpperCase()}
                           </td>
                           <td className="px-3 py-2 text-slate-700 dark:text-slate-200">
-                            {apartmentLabelById.get(sale.apartment_id) ?? `Apartment #${sale.apartment_id}`}
+                            {tr(apartmentLabelById.get(sale.apartment_id) ?? `Apartment #${sale.apartment_id}`)}
                           </td>
                           <td className="px-3 py-2 text-slate-700 dark:text-slate-200">{toDate(sale.sale_date)}</td>
-                          <td className="px-3 py-2 text-slate-700 dark:text-slate-200">{sale.payment_type}</td>
-                          <td className="px-3 py-2 text-slate-700 dark:text-slate-200">{sale.status}</td>
-                          <td className="px-3 py-2 text-slate-700 dark:text-slate-200">{sale.key_handover_status ?? "-"}</td>
-                          <td className="px-3 py-2 text-slate-700 dark:text-slate-200">{sale.deed_status ?? "-"}</td>
+                          <td className="px-3 py-2 text-slate-700 dark:text-slate-200">{tr(humanize(sale.payment_type))}</td>
+                          <td className="px-3 py-2 text-slate-700 dark:text-slate-200">{tr(humanize(sale.status))}</td>
+                          <td className="px-3 py-2 text-slate-700 dark:text-slate-200">{tr(humanize(sale.key_handover_status ?? "-"))}</td>
+                          <td className="px-3 py-2 text-slate-700 dark:text-slate-200">{tr(humanize(sale.deed_status ?? "-"))}</td>
                           <td className="px-3 py-2 text-right font-medium text-slate-900 dark:text-white">
                             {money(Number(sale.net_price ?? sale.total_price - sale.discount))}
                           </td>
@@ -322,25 +330,25 @@ export default function CustomerActivityPage() {
             </section>
 
             <section className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
-              <h2 className="mb-3 text-base font-semibold text-slate-900 dark:text-white">Installment Activity</h2>
+              <h2 className="mb-3 text-base font-semibold text-slate-900 dark:text-white">{tr("Installment Activity")}</h2>
               <div className="overflow-x-auto">
                 <table className="min-w-full text-sm">
                   <thead>
                     <tr className="border-b border-slate-200 bg-slate-50 text-left text-xs uppercase tracking-wide text-slate-600 dark:border-[#2a2a3e] dark:bg-[#171724] dark:text-slate-300">
-                      <th className="px-3 py-2 font-semibold">Sale</th>
-                      <th className="px-3 py-2 font-semibold">No</th>
-                      <th className="px-3 py-2 font-semibold">Due Date</th>
-                      <th className="px-3 py-2 text-right font-semibold">Amount</th>
-                      <th className="px-3 py-2 text-right font-semibold">Paid</th>
-                      <th className="px-3 py-2 font-semibold">Paid Date</th>
-                      <th className="px-3 py-2 font-semibold">Status</th>
+                      <th className="px-3 py-2 font-semibold">{tr("Sale")}</th>
+                      <th className="px-3 py-2 font-semibold">{tr("Installment #")}</th>
+                      <th className="px-3 py-2 font-semibold">{tr("Due Date")}</th>
+                      <th className="px-3 py-2 text-right font-semibold">{tr("Amount")}</th>
+                      <th className="px-3 py-2 text-right font-semibold">{tr("Paid")}</th>
+                      <th className="px-3 py-2 font-semibold">{tr("Paid Date")}</th>
+                      <th className="px-3 py-2 font-semibold">{tr("Status")}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {installments.length === 0 ? (
                       <tr>
                         <td colSpan={7} className="px-3 py-4 text-center text-slate-500 dark:text-slate-400">
-                          No installment activity found for this customer.
+                          {tr("No installment activity found for this customer.")}
                         </td>
                       </tr>
                     ) : (
@@ -359,7 +367,7 @@ export default function CustomerActivityPage() {
                           </td>
                           <td className="px-3 py-2 text-right font-medium text-emerald-600">{money(Number(row.paid_amount ?? 0))}</td>
                           <td className="px-3 py-2 text-slate-700 dark:text-slate-200">{toDate(row.paid_date)}</td>
-                          <td className="px-3 py-2 text-slate-700 dark:text-slate-200">{row.status}</td>
+                          <td className="px-3 py-2 text-slate-700 dark:text-slate-200">{tr(humanize(row.status))}</td>
                         </tr>
                       ))
                     )}

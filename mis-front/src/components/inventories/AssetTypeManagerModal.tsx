@@ -7,6 +7,7 @@ import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { DataTable, type Column } from "@/components/ui/DataTable";
 import { FormField } from "@/components/ui/FormField";
 import { Modal } from "@/components/ui/modal";
+import { useLanguage } from "../../../app/context/LanguageContext";
 import {
   documentTypeCreate,
   documentTypeDelete,
@@ -55,6 +56,7 @@ export default function AssetTypeManagerModal({
   onClose,
   title = "Asset Types",
 }: Props) {
+  const { tr } = useLanguage();
   const [loading, setLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [rows, setRows] = useState<DocumentTypeRow[]>([]);
@@ -126,7 +128,7 @@ export default function AssetTypeManagerModal({
         label: "Status",
         render: (item) => (
           <span className={item.is_active ? "text-emerald-600 dark:text-emerald-400" : "text-slate-500 dark:text-slate-400"}>
-            {item.is_active ? "Active" : "Inactive"}
+            {item.is_active ? tr("Active") : tr("Inactive")}
           </span>
         ),
       },
@@ -136,7 +138,7 @@ export default function AssetTypeManagerModal({
         render: (item) => <span>{toDateLabel(item.updated_at)}</span>,
       },
     ],
-    [],
+    [tr],
   );
 
   const resetForm = useCallback(() => {
@@ -150,7 +152,7 @@ export default function AssetTypeManagerModal({
 
     const trimmedLabel = form.label.trim();
     if (!trimmedLabel) {
-      setFormError("Asset type name is required.");
+      setFormError(tr("Asset type name is required."));
       return;
     }
 
@@ -165,33 +167,33 @@ export default function AssetTypeManagerModal({
 
       if (editing?.uuid) {
         await documentTypeUpdate(editing.uuid, payload);
-        notifySuccess("Asset type updated.");
+        notifySuccess(tr("Asset type updated."));
       } else {
         await documentTypeCreate(payload);
-        notifySuccess("Asset type created.");
+        notifySuccess(tr("Asset type created."));
       }
 
       resetForm();
       await refresh(false);
     } catch (error: unknown) {
-      setFormError(error instanceof Error ? error.message : "Unable to save asset type.");
+      setFormError(error instanceof Error ? tr(error.message) : tr("Unable to save asset type."));
     } finally {
       setSaving(false);
     }
-  }, [editing?.uuid, form, refresh, resetForm, saving]);
+  }, [editing?.uuid, form, refresh, resetForm, saving, tr]);
 
   const confirmDelete = useCallback(async () => {
     if (!pendingDelete?.uuid) return;
 
     try {
       await documentTypeDelete(pendingDelete.uuid);
-      notifySuccess("Asset type deleted.");
+      notifySuccess(tr("Asset type deleted."));
       setPendingDelete(null);
       await refresh(false);
     } catch (error: unknown) {
-      notifyError(error instanceof Error ? error.message : "Unable to delete asset type.");
+      notifyError(error instanceof Error ? tr(error.message) : tr("Unable to delete asset type."));
     }
-  }, [pendingDelete, refresh]);
+  }, [pendingDelete, refresh, tr]);
 
   return (
     <>
@@ -200,10 +202,10 @@ export default function AssetTypeManagerModal({
           <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
             <div>
               <h3 className="text-base font-semibold text-slate-900 dark:text-white">
-                {editing ? "Edit Asset Type" : "Create Asset Type"}
+                {editing ? tr("Edit Asset Type") : tr("Create Asset Type")}
               </h3>
               <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                Create, edit, and manage the asset type list in this same modal.
+                {tr("Create, edit, and manage the asset type list in this same modal.")}
               </p>
             </div>
             <button
@@ -211,7 +213,7 @@ export default function AssetTypeManagerModal({
               onClick={resetForm}
               className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-100 dark:border-[#2a2a3e] dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
             >
-              New Asset Type
+              {tr("New Asset Type")}
             </button>
           </div>
 
@@ -238,7 +240,7 @@ export default function AssetTypeManagerModal({
           />
 
           <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-500 dark:border-[#2a2a3e] dark:bg-[#0a0a0f] dark:text-slate-400">
-            The system generates the internal asset type code automatically from the name and keeps that code stable even if the label changes later.
+            {tr("The system generates the internal asset type code automatically from the name and keeps that code stable even if the label changes later.")}
           </div>
 
           {formError && <p className="text-sm text-red-600">{formError}</p>}
@@ -249,7 +251,7 @@ export default function AssetTypeManagerModal({
               onClick={resetForm}
               className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-100 dark:border-[#2a2a3e] dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
             >
-              Clear
+              {tr("Clear")}
             </button>
             <button
               type="button"
@@ -259,14 +261,14 @@ export default function AssetTypeManagerModal({
               }}
               className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {saving ? "Saving..." : editing ? "Update Asset Type" : "Create Asset Type"}
+              {saving ? tr("Saving...") : editing ? tr("Update Asset Type") : tr("Create Asset Type")}
             </button>
           </div>
 
           <div className="border-t border-slate-200 pt-4 dark:border-[#2a2a3e]">
             {rows.length === 0 ? (
               <div className="mb-4 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-500 dark:border-[#2a2a3e] dark:bg-[#0a0a0f] dark:text-slate-400">
-                No managed asset types yet. Default built-in types are still available: Vehicle, Machine, Tool, IT Equipment.
+                {tr("No managed asset types yet. Default built-in types are still available: Vehicle, Machine, Tool, IT Equipment.")}
               </div>
             ) : null}
 
@@ -297,11 +299,11 @@ export default function AssetTypeManagerModal({
         onConfirm={() => {
           void confirmDelete();
         }}
-        title="Delete Asset Type"
+        title={tr("Delete Asset Type")}
         message={
           pendingDelete?.delete_blocked_reason
-            ? pendingDelete.delete_blocked_reason
-            : `Delete ${pendingDelete?.label ?? "this asset type"}?`
+            ? tr(pendingDelete.delete_blocked_reason)
+            : `${tr("Delete")} ${pendingDelete?.label ?? tr("this asset type")}?`
         }
       />
     </>

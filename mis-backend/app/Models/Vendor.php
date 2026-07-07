@@ -15,6 +15,7 @@ class Vendor extends Model
     protected $fillable = [
         'uuid',
         'name',
+        'partner_type',
         'phone',
         'email',
         'address',
@@ -29,5 +30,10 @@ class Vendor extends Model
     public function assets(): HasMany
     {
         return $this->hasMany(CompanyAsset::class, 'supplier_id');
+    }
+
+    public function projectContracts(): HasMany
+    {
+        return $this->hasMany(ProjectContract::class, 'contractor_id');
     }
 }

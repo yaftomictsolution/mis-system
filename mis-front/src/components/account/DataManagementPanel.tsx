@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { AlertTriangle, Database, RefreshCw, Search, Trash2 } from "lucide-react";
 import { api } from "@/lib/api";
 import { notifyError, notifySuccess } from "@/lib/notify";
+import { useLanguage } from "../../../app/context/LanguageContext";
 
 type ManagedModuleKey =
   | "customers"
@@ -510,6 +511,7 @@ async function fetchDeletedRecords(moduleKey: ManagedModuleKey): Promise<Managed
 }
 
 export default function DataManagementPanel() {
+  const { tr } = useLanguage();
   const [moduleKey, setModuleKey] = useState<ManagedModuleKey>("customers");
   const [order, setOrder] = useState<OrderKey>("deleted_desc");
   const [search, setSearch] = useState("");
@@ -526,7 +528,7 @@ export default function DataManagementPanel() {
       const items = await fetchDeletedRecords(key);
       setRecords(items);
     } catch (error: unknown) {
-      notifyError(error instanceof Error ? error.message : "Failed to load module records.");
+      notifyError(error instanceof Error ? tr(error.message) : tr("Failed to load module records."));
     } finally {
       setLoading(false);
     }
@@ -558,7 +560,7 @@ export default function DataManagementPanel() {
 
   const syncModule = async () => {
     if (typeof navigator !== "undefined" && !navigator.onLine) {
-      notifyError("Sync requires internet connection.");
+      notifyError(tr("Sync requires internet connection."));
       return;
     }
 
@@ -566,9 +568,9 @@ export default function DataManagementPanel() {
     setDeleteConflict(null);
     try {
       await loadRecords(moduleKey);
-      notifySuccess(`${MODULE_CONFIG[moduleKey].label} synced. Showing soft-deleted records ready for permanent removal.`);
+      notifySuccess(tr(`${MODULE_CONFIG[moduleKey].label} synced. Showing soft-deleted records ready for permanent removal.`));
     } catch (error: unknown) {
-      notifyError(error instanceof Error ? error.message : "Failed to sync module records.");
+      notifyError(error instanceof Error ? tr(error.message) : tr("Failed to sync module records."));
     } finally {
       setSyncing(false);
     }
@@ -576,7 +578,7 @@ export default function DataManagementPanel() {
 
   const deleteRecord = async (record: ManagedRecord) => {
     if (typeof navigator !== "undefined" && !navigator.onLine) {
-      notifyError("Permanent delete requires internet connection.");
+      notifyError(tr("Permanent delete requires internet connection."));
       return;
     }
 
@@ -590,14 +592,14 @@ export default function DataManagementPanel() {
     try {
       await api.delete(MODULE_CONFIG[moduleKey].deletePath(record.deleteKey));
       await loadRecords(moduleKey);
-      notifySuccess(`${record.title} was permanently deleted from the database.`);
+      notifySuccess(tr(`${record.title} was permanently deleted from the database.`));
     } catch (error: unknown) {
       const conflict = getDeleteConflict(error, record.title);
       if (conflict) {
         setDeleteConflict(conflict);
-        notifyError(conflict.message);
+        notifyError(tr(conflict.message));
       } else {
-        notifyError(error instanceof Error ? error.message : getApiErrorMessage(error));
+        notifyError(error instanceof Error ? tr(error.message) : tr(getApiErrorMessage(error)));
       }
     } finally {
       setDeletingId(null);
@@ -607,9 +609,9 @@ export default function DataManagementPanel() {
   return (
     <div className="space-y-6">
       <div className="border-b border-slate-200 pb-4 dark:border-[#2a2a3e]">
-        <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Data Management</h3>
+        <h3 className="text-lg font-semibold text-slate-900 dark:text-white">{tr("Data Management")}</h3>
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-          Select a module, sync soft-deleted records, and permanently remove individual records from the database.
+          {tr("Select a module, sync soft-deleted records, and permanently remove individual records from the database.")}
         </p>
       </div>
 
@@ -617,10 +619,9 @@ export default function DataManagementPanel() {
         <div className="flex items-start gap-3">
           <AlertTriangle className="mt-0.5 h-5 w-5 text-rose-600 dark:text-rose-300" />
           <div>
-            <p className="font-medium text-rose-800 dark:text-rose-200">Permanent delete</p>
+            <p className="font-medium text-rose-800 dark:text-rose-200">{tr("Permanent delete")}</p>
             <p className="mt-1 text-sm text-rose-700 dark:text-rose-200/80">
-              This section lists records whose deleted_at value is already set and lets you permanently remove them from
-              the server database table.
+              {tr("This section lists records whose deleted_at value is already set and lets you permanently remove them from the server database table.")}
             </p>
           </div>
         </div>
@@ -633,11 +634,11 @@ export default function DataManagementPanel() {
               <AlertTriangle className="mt-0.5 h-5 w-5 text-amber-700 dark:text-amber-300" />
               <div>
                 <p className="font-medium text-amber-900 dark:text-amber-100">
-                  {deleteConflict.recordTitle} cannot be permanently deleted yet
+                  {tr(`${deleteConflict.recordTitle} cannot be permanently deleted yet`)}
                 </p>
-                <p className="mt-1 text-sm text-amber-800 dark:text-amber-100/90">{deleteConflict.message}</p>
+                <p className="mt-1 text-sm text-amber-800 dark:text-amber-100/90">{tr(deleteConflict.message)}</p>
                 <p className="mt-1 text-sm text-amber-700 dark:text-amber-200/80">
-                  Remove the related records below first, then retry the permanent delete.
+                  {tr("Remove the related records below first, then retry the permanent delete.")}
                 </p>
               </div>
             </div>
@@ -647,7 +648,7 @@ export default function DataManagementPanel() {
               onClick={() => setDeleteConflict(null)}
               className="rounded-lg border border-amber-300 px-3 py-1.5 text-sm font-medium text-amber-800 transition-colors hover:bg-amber-100 dark:border-amber-500/40 dark:text-amber-100 dark:hover:bg-amber-500/20"
             >
-              Dismiss
+              {tr("Dismiss")}
             </button>
           </div>
 
@@ -659,18 +660,17 @@ export default function DataManagementPanel() {
                   className="rounded-lg border border-amber-200 bg-white/70 px-4 py-3 dark:border-amber-500/20 dark:bg-[#12121a]/50"
                 >
                   <div className="font-medium text-slate-900 dark:text-white">
-                    {dependency.tableLabel} via <span className="font-mono text-xs">{dependency.column}</span>
+                    {tr(dependency.tableLabel)} via <span className="font-mono text-xs">{dependency.column}</span>
                   </div>
                   <div className="mt-1 text-sm text-slate-600 dark:text-slate-300">
-                    Found {dependency.count} related record{dependency.count === 1 ? "" : "s"} in{" "}
-                    <span className="font-mono text-xs">{dependency.table}</span>.
+                    {tr(`Found ${dependency.count} related record${dependency.count === 1 ? "" : "s"} in ${dependency.table}.`)}
                   </div>
                   {dependency.exampleIds.length ? (
                     <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-                      Example ID{dependency.exampleIds.length === 1 ? "" : "s"}: {dependency.exampleIds.join(", ")}
+                      {tr(`Example ID${dependency.exampleIds.length === 1 ? "" : "s"}: ${dependency.exampleIds.join(", ")}`)}
                     </div>
                   ) : null}
-                  <div className="mt-2 text-sm text-amber-800 dark:text-amber-100">{dependency.action}</div>
+                  <div className="mt-2 text-sm text-amber-800 dark:text-amber-100">{tr(dependency.action)}</div>
                 </div>
               ))}
             </div>
@@ -680,7 +680,7 @@ export default function DataManagementPanel() {
 
       <div className="grid grid-cols-1 gap-4 md:grid-cols-4">
         <label className="space-y-2 md:col-span-1">
-          <span className="text-sm font-medium text-slate-700 dark:text-slate-300">Module</span>
+          <span className="text-sm font-medium text-slate-700 dark:text-slate-300">{tr("Module")}</span>
           <select
             value={moduleKey}
             onChange={(event) => setModuleKey(event.target.value as ManagedModuleKey)}
@@ -688,37 +688,37 @@ export default function DataManagementPanel() {
           >
             {Object.entries(MODULE_CONFIG).map(([key, config]) => (
               <option key={key} value={key}>
-                {config.label}
+                {tr(config.label)}
               </option>
             ))}
           </select>
         </label>
 
         <label className="space-y-2 md:col-span-1">
-          <span className="text-sm font-medium text-slate-700 dark:text-slate-300">Order</span>
+          <span className="text-sm font-medium text-slate-700 dark:text-slate-300">{tr("Order")}</span>
           <select
             value={order}
             onChange={(event) => setOrder(event.target.value as OrderKey)}
             className="w-full rounded-lg border border-slate-200 bg-slate-50 px-4 py-2 text-slate-900 outline-none transition focus:border-blue-300 focus:ring-2 focus:ring-blue-500/20 dark:border-[#2a2a3e] dark:bg-[#0a0a0f] dark:text-white"
           >
-            <option value="deleted_desc">Deleted newest first</option>
-            <option value="deleted_asc">Deleted oldest first</option>
-            <option value="updated_desc">Updated newest first</option>
-            <option value="updated_asc">Updated oldest first</option>
-            <option value="title_asc">Title A-Z</option>
-            <option value="title_desc">Title Z-A</option>
+            <option value="deleted_desc">{tr("Deleted newest first")}</option>
+            <option value="deleted_asc">{tr("Deleted oldest first")}</option>
+            <option value="updated_desc">{tr("Updated newest first")}</option>
+            <option value="updated_asc">{tr("Updated oldest first")}</option>
+            <option value="title_asc">{tr("Title A-Z")}</option>
+            <option value="title_desc">{tr("Title Z-A")}</option>
           </select>
         </label>
 
         <label className="space-y-2 md:col-span-2">
-          <span className="text-sm font-medium text-slate-700 dark:text-slate-300">Search</span>
+          <span className="text-sm font-medium text-slate-700 dark:text-slate-300">{tr("Search")}</span>
           <div className="relative">
             <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
               value={search}
               onChange={(event) => setSearch(event.target.value)}
-              placeholder="Search the selected module"
+              placeholder={tr("Search the selected module")}
               className="w-full rounded-lg border border-slate-200 bg-slate-50 py-2 pl-10 pr-4 text-slate-900 outline-none transition focus:border-blue-300 focus:ring-2 focus:ring-blue-500/20 dark:border-[#2a2a3e] dark:bg-[#0a0a0f] dark:text-white"
             />
           </div>
@@ -729,7 +729,7 @@ export default function DataManagementPanel() {
         <div className="flex items-center gap-3 text-sm text-slate-600 dark:text-slate-300">
           <Database className="h-4 w-4" />
           <span>
-            Showing {filteredRecords.length} of {records.length} soft-deleted records in {MODULE_CONFIG[moduleKey].label}
+            {tr(`Showing ${filteredRecords.length} of ${records.length} soft-deleted records in ${MODULE_CONFIG[moduleKey].label}`)}
           </span>
         </div>
 
@@ -742,23 +742,23 @@ export default function DataManagementPanel() {
           className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-100 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-[#1a1a2e] dark:text-slate-300 dark:hover:bg-[#2a2a3e]"
         >
           <RefreshCw size={16} className={syncing ? "animate-spin" : ""} />
-          {syncing ? "Syncing..." : "Sync Deleted Records"}
+          {syncing ? tr("Syncing...") : tr("Sync Deleted Records")}
         </button>
       </div>
 
       <div className="rounded-xl border border-slate-200 dark:border-[#2a2a3e]">
         {loading ? (
-          <div className="px-4 py-12 text-center text-sm text-slate-500 dark:text-slate-400">Loading records...</div>
+          <div className="px-4 py-12 text-center text-sm text-slate-500 dark:text-slate-400">{tr("Loading records...")}</div>
         ) : filteredRecords.length ? (
           <div className="max-h-[520px] divide-y divide-slate-200 overflow-y-auto dark:divide-[#2a2a3e]">
             {filteredRecords.map((record) => (
               <div key={record.id} className="flex flex-col gap-4 px-4 py-4 md:flex-row md:items-center md:justify-between">
                 <div className="min-w-0">
                   <div className="truncate font-medium text-slate-900 dark:text-white">{record.title}</div>
-                  <div className="truncate text-sm text-slate-500 dark:text-slate-400">{record.subtitle}</div>
-                  <div className="mt-1 text-xs text-slate-400 dark:text-slate-500">{record.detail}</div>
+                    <div className="truncate text-sm text-slate-500 dark:text-slate-400">{tr(record.subtitle)}</div>
+                  <div className="mt-1 text-xs text-slate-400 dark:text-slate-500">{tr(record.detail)}</div>
                   <div className="mt-1 text-xs font-mono text-slate-400 dark:text-slate-500">
-                    Deleted {formatDateTime(record.deletedAt)} | Updated {formatDateTime(record.updatedAt)}
+                    {tr(`Deleted ${formatDateTime(record.deletedAt)} | Updated ${formatDateTime(record.updatedAt)}`)}
                   </div>
                 </div>
 
@@ -771,7 +771,7 @@ export default function DataManagementPanel() {
                   className="inline-flex items-center justify-center gap-2 rounded-lg border border-rose-200 bg-rose-50 px-4 py-2 text-sm font-medium text-rose-700 transition-colors hover:bg-rose-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200 dark:hover:bg-rose-500/20"
                 >
                   <Trash2 size={16} />
-                  {deletingId === record.id ? "Deleting..." : "Delete Permanently"}
+                  {deletingId === record.id ? tr("Deleting...") : tr("Delete Permanently")}
                 </button>
               </div>
             ))}
@@ -779,8 +779,8 @@ export default function DataManagementPanel() {
         ) : (
           <div className="px-4 py-12 text-center text-sm text-slate-500 dark:text-slate-400">
             {MODULE_CONFIG[moduleKey].supportsSoftDelete
-              ? "No soft-deleted records found for this module. Sync deleted records to refresh the list."
-              : "This module does not use deleted_at, so there are no soft-deleted records to list here."}
+              ? tr("No soft-deleted records found for this module. Sync deleted records to refresh the list.")
+              : tr("This module does not use deleted_at, so there are no soft-deleted records to list here.")}
           </div>
         )}
       </div>

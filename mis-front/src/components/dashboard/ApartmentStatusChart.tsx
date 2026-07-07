@@ -4,6 +4,8 @@ import { PieChart, Pie, Cell, ResponsiveContainer, Tooltip, Legend } from 'recha
 import { motion } from 'framer-motion'
 import { useTheme } from '../../../app/context/ThemeContext'
 import type { DashboardStatusPoint } from './useDashboardData'
+import { useLanguage } from '../../../app/context/LanguageContext'
+import { translateUiText } from '@/lib/uiTranslations'
 
 type ApartmentStatusChartProps = {
   data: DashboardStatusPoint[]
@@ -11,6 +13,7 @@ type ApartmentStatusChartProps = {
 
 export function ApartmentStatusChart({ data }: ApartmentStatusChartProps) {
   const { theme } = useTheme()
+  const { isDari } = useLanguage()
   const isDark = theme === 'dark'
   const total = data.reduce((acc, curr) => acc + curr.value, 0)
 
@@ -22,15 +25,15 @@ export function ApartmentStatusChart({ data }: ApartmentStatusChartProps) {
       className="bg-white dark:bg-[#12121a] p-6 rounded-xl shadow-sm dark:shadow-lg border border-slate-200 dark:border-[#2a2a3e] h-[400px] flex flex-col"
     >
       <div className="mb-2">
-        <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Apartment Status</h3>
-        <p className="text-sm text-slate-500">Current distribution of units</p>
+        <h3 className="text-lg font-semibold text-slate-900 dark:text-white">{translateUiText('Apartment Status', isDari)}</h3>
+        <p className="text-sm text-slate-500">{translateUiText('Current distribution of units', isDari)}</p>
       </div>
       <div className="flex-1 w-full min-h-0 relative">
         {data.length ? (
           <>
             <div className="absolute inset-0 flex items-center justify-center flex-col pointer-events-none">
               <span className="text-3xl font-bold text-slate-900 dark:text-white font-mono">{total}</span>
-              <span className="text-sm text-slate-500">Total Units</span>
+              <span className="text-sm text-slate-500">{translateUiText('Total Units', isDari)}</span>
             </div>
             <ResponsiveContainer width="100%" height="100%">
               <PieChart>
@@ -63,7 +66,7 @@ export function ApartmentStatusChart({ data }: ApartmentStatusChartProps) {
                   height={36}
                   iconType="circle"
                   formatter={(value) => (
-                    <span className="ml-1 font-medium text-slate-600 dark:text-slate-400">{value}</span>
+                    <span className="ml-1 font-medium text-slate-600 dark:text-slate-400">{translateUiText(String(value ?? ''), isDari)}</span>
                   )}
                 />
               </PieChart>
@@ -71,7 +74,7 @@ export function ApartmentStatusChart({ data }: ApartmentStatusChartProps) {
           </>
         ) : (
           <div className="flex h-full items-center justify-center rounded-lg border border-dashed border-slate-200 text-sm text-slate-500 dark:border-[#2a2a3e] dark:text-slate-400">
-            No apartment status data available yet.
+            {translateUiText('No apartment status data available yet.', isDari)}
           </div>
         )}
       </div>

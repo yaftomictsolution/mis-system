@@ -8,6 +8,7 @@ import { CACHE_ROUTE_PATHS, getCacheRoutesForPermissions } from "@/config/cacheR
 import { listDynamicCacheRoutes, warmRouteForOffline } from "@/pwa/cacheWarm";
 import { getOfflineDataStatuses, type OfflineDataStatus } from "@/pwa/offlineReadiness";
 import type { RootState } from "@/store/store";
+import { useLanguage } from "../../../app/context/LanguageContext";
 
 const EXTRA_ALLOWED_PAGES = ["/offline", "/login"];
 const CORE_ROUTE_SET = new Set(CACHE_ROUTE_PATHS.map((path) => normalizePath(path)));
@@ -44,6 +45,7 @@ async function hasActiveServiceWorkerController(): Promise<boolean> {
 }
 
 export default function CacheStatus() {
+  const { tr } = useLanguage();
   const pathname = usePathname();
   const router = useRouter();
   const permissions = useSelector((s: RootState) => s.auth.user?.permissions ?? []);
@@ -235,8 +237,8 @@ export default function CacheStatus() {
     if (missingRouteCount) parts.push(`${missingRouteCount} uncached core page${missingRouteCount === 1 ? "" : "s"}`);
     if (missingDataCount) parts.push(`${missingDataCount} module${missingDataCount === 1 ? "" : "s"} not synced locally`);
     if (missingDynamicRouteCount) parts.push(`${missingDynamicRouteCount} dynamic page${missingDynamicRouteCount === 1 ? "" : "s"} not warmed`);
-    notifyInfo(`Offline readiness incomplete: ${parts.join(", ")}.`);
-  }, []);
+    notifyInfo(tr(`Offline readiness incomplete: ${parts.join(", ")}.`));
+  }, [tr]);
 
   const resyncNow = async () => {
     setSyncing(true);
@@ -289,9 +291,9 @@ export default function CacheStatus() {
       <button
         onClick={() => setOpen((s) => !s)}
         className="text-xs px-2 py-1 rounded border bg-slate-50 dark:bg-[#1a1a2e] border-slate-200 dark:border-[#2a2a3e]"
-        title="Cache status"
+        title={tr("Cache status")}
       >
-        Cache: {cachedCount}/{routes.length}
+        {tr(`Cache: ${cachedCount}/${routes.length}`)}
         {issueCount ? (
           <span className="ml-2 rounded bg-rose-100 px-1.5 py-0.5 text-[10px] font-semibold text-rose-700">{issueCount}</span>
         ) : null}
@@ -306,21 +308,21 @@ export default function CacheStatus() {
             <div className="border-b border-slate-200 px-4 py-3 dark:border-[#2a2a3e]">
               <div className="flex items-center justify-between gap-3">
                 <div>
-                  <strong className="text-sm text-slate-900 dark:text-slate-100">Cached Routes</strong>
+                  <strong className="text-sm text-slate-900 dark:text-slate-100">{tr("Cached Routes")}</strong>
                   <p className="mt-1 text-[11px] text-slate-500 dark:text-slate-400">
-                    Offline pages and local module readiness
+                    {tr("Offline pages and local module readiness")}
                   </p>
                 </div>
                 <div className="flex items-center gap-2">
                   <button className="text-xs font-medium text-blue-600" onClick={() => void checkAll()}>
-                    Refresh
+                    {tr("Refresh")}
                   </button>
                   <button
                     className="text-xs font-medium text-emerald-600 disabled:opacity-60"
                     onClick={() => void resyncNow()}
                     disabled={syncing}
                   >
-                    {syncing ? "Syncing..." : "Resync"}
+                    {syncing ? tr("Syncing...") : tr("Resync")}
                   </button>
                 </div>
               </div>
@@ -333,11 +335,11 @@ export default function CacheStatus() {
                   onClick={() => void cacheAllPages()}
                   disabled={syncing}
                 >
-                  {syncing ? "Caching..." : "Cache All App Pages"}
+                  {syncing ? tr("Caching...") : tr("Cache All App Pages")}
                 </button>
                 {progress ? (
                   <span className="text-right text-[10px] text-slate-500 dark:text-slate-400">
-                    {progress.current}/{progress.total} {progress.label}
+                    {progress.current}/{progress.total} {tr(progress.label)}
                   </span>
                 ) : null}
               </div>
@@ -346,11 +348,11 @@ export default function CacheStatus() {
             <div className="border-b border-slate-200 px-4 py-3 dark:border-[#2a2a3e]">
               <div className="grid grid-cols-2 gap-2 text-[11px]">
                 <div className="rounded-xl border border-slate-200 px-3 py-2 text-slate-600 dark:border-[#2a2a3e] dark:text-slate-300">
-                  <div className="font-semibold text-slate-800 dark:text-slate-100">Missing Core Pages</div>
+                  <div className="font-semibold text-slate-800 dark:text-slate-100">{tr("Missing Core Pages")}</div>
                   <div className={missingCoreRoutes.length ? "text-rose-600" : "text-emerald-600"}>{missingCoreRoutes.length}</div>
                 </div>
                 <div className="rounded-xl border border-slate-200 px-3 py-2 text-slate-600 dark:border-[#2a2a3e] dark:text-slate-300">
-                  <div className="font-semibold text-slate-800 dark:text-slate-100">Data Not Ready</div>
+                  <div className="font-semibold text-slate-800 dark:text-slate-100">{tr("Data Not Ready")}</div>
                   <div className={missingDataStatuses.length ? "text-rose-600" : "text-emerald-600"}>{missingDataStatuses.length}</div>
                 </div>
               </div>
@@ -359,26 +361,26 @@ export default function CacheStatus() {
             <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3 scrollbar-thin scrollbar-thumb-slate-200 dark:scrollbar-thumb-[#2a2a3e] scrollbar-track-transparent">
               {missingDynamicRoutes.length ? (
                 <div className="mb-3 rounded-xl border border-slate-200 px-3 py-2 text-[11px] text-slate-600 dark:border-[#2a2a3e] dark:text-slate-300">
-                  <div className="font-semibold text-slate-800 dark:text-slate-100">Dynamic Pages Not Warmed</div>
+                  <div className="font-semibold text-slate-800 dark:text-slate-100">{tr("Dynamic Pages Not Warmed")}</div>
                   <div className="text-amber-600">{missingDynamicRoutes.length}</div>
                 </div>
               ) : null}
 
               <div className="mb-3 rounded-xl border border-slate-200 px-3 py-2 text-[11px] text-slate-600 dark:border-[#2a2a3e] dark:text-slate-300">
-                Current: <span className="font-medium">{currentPath}</span>{" "}
+                {tr("Current:")} <span className="font-medium">{currentPath}</span>{" "}
                 <span className={currentCached ? "text-emerald-600" : "text-rose-600"}>
-                  {currentCached ? "(Cached)" : "(Not cached)"}
+                  {currentCached ? tr("(Cached)") : tr("(Not cached)")}
                 </span>
               </div>
 
               {missingDataStatuses.length ? (
                 <div className="mb-3 rounded-xl border border-amber-200 bg-amber-50 px-3 py-3 text-[11px] text-amber-700 dark:border-amber-500/20 dark:bg-amber-500/10 dark:text-amber-300">
-                  <div className="mb-2 font-semibold">Modules Not Synced Locally</div>
+                  <div className="mb-2 font-semibold">{tr("Modules Not Synced Locally")}</div>
                   <ul className="space-y-1.5">
                     {missingDataStatuses.slice(0, 4).map((item) => (
                       <li key={item.key} className="flex items-center justify-between gap-2">
-                        <span>{item.label}</span>
-                        <span className="text-[10px]">{item.detail}</span>
+                        <span>{tr(item.label)}</span>
+                        <span className="text-[10px]">{tr(item.detail)}</span>
                       </li>
                     ))}
                   </ul>
@@ -386,8 +388,8 @@ export default function CacheStatus() {
               ) : null}
 
               <div className="mb-2 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
-                <span>Route list</span>
-                <span>{routes.length} total</span>
+                <span>{tr("Route list")}</span>
+                <span>{tr(`${routes.length} total`)}</span>
               </div>
 
               <ul className="space-y-2">
@@ -403,18 +405,18 @@ export default function CacheStatus() {
                           className={`h-2.5 w-2.5 rounded-full ${isCached ? "bg-emerald-500" : "bg-rose-400"}`}
                         />
                         <div className="min-w-0">
-                          <div className="truncate text-sm font-medium text-slate-800 dark:text-slate-100">{r.label}</div>
+                          <div className="truncate text-sm font-medium text-slate-800 dark:text-slate-100">{tr(r.label)}</div>
                           <div className="truncate text-[11px] text-slate-500">{r.path}</div>
                         </div>
                       </div>
                       <div className="flex shrink-0 items-center gap-2">
                         {isCached ? (
                           <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-[11px] font-medium text-emerald-700 dark:bg-emerald-500/10 dark:text-emerald-300">
-                            Cached
+                            {tr("Cached")}
                           </span>
                         ) : (
                           <span className="rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-700 dark:bg-rose-500/10 dark:text-rose-300">
-                            Missing
+                            {tr("Missing")}
                           </span>
                         )}
 
@@ -425,7 +427,7 @@ export default function CacheStatus() {
                             }}
                             className="rounded-lg bg-blue-50 px-2 py-1 text-xs font-medium text-blue-600 dark:bg-blue-500/10 dark:text-blue-300"
                           >
-                            Cache
+                            {tr("Cache")}
                           </button>
                         ) : null}
                       </div>

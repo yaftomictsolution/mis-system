@@ -11,12 +11,14 @@ import { FormField } from "@/components/ui/FormField";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { REPORT_DEFINITION_MAP } from "@/config/report-nav";
 import { db } from "@/db/localDB";
+import { subscribeAppEvent } from "@/lib/appEvents";
 import { notifyError } from "@/lib/notify";
 import { loadReportBundle, refreshReportBundleSources } from "@/modules/reports/reports.repo";
 import type { ReportFilters, ReportKey, ReportTableColumn, ReportTableRow } from "@/modules/reports/reports.types";
 import { formatCellValue, formatDateTimeLabel, toneClasses } from "@/modules/reports/reports.utils";
 import { ReportCharts } from "@/components/reports/ReportCharts";
 import type { RootState } from "@/store/store";
+import { useLanguage } from "../../../app/context/LanguageContext";
 
 function readFilters(searchParams: URLSearchParams): ReportFilters {
   return {
@@ -76,6 +78,7 @@ export default function ModuleReportPage({ reportKey }: { reportKey: ReportKey }
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
+  const { tr } = useLanguage();
   const definition = REPORT_DEFINITION_MAP[reportKey];
   const isAccountsReport = reportKey === "accounts";
   const userName = useSelector((state: RootState) => state.auth.user?.full_name ?? "System User");
@@ -105,7 +108,7 @@ export default function ModuleReportPage({ reportKey }: { reportKey: ReportKey }
 
     const rows = await db.accounts.toArray();
     const options = [
-      { value: "__all__", label: "All Accounts" },
+      { value: "__all__", label: tr("All Accounts") },
       ...rows
         .slice()
         .sort((left, right) => {
@@ -124,7 +127,7 @@ export default function ModuleReportPage({ reportKey }: { reportKey: ReportKey }
     ];
 
     setAccountOptions(options);
-  }, [isAccountsReport]);
+  }, [isAccountsReport, tr]);
 
   const refresh = useCallback(
     async (showLoader = true) => {
@@ -156,9 +159,15 @@ export default function ModuleReportPage({ reportKey }: { reportKey: ReportKey }
       void loadLocalBundle();
       void loadAccountOptions();
     };
+    const unsubscribeFinanceOps = subscribeAppEvent("finance-ops:changed", () => {
+      void loadLocalBundle();
+    });
 
     window.addEventListener("sync:complete", onSyncComplete as EventListener);
-    return () => window.removeEventListener("sync:complete", onSyncComplete as EventListener);
+    return () => {
+      unsubscribeFinanceOps?.();
+      window.removeEventListener("sync:complete", onSyncComplete as EventListener);
+    };
   }, [loadAccountOptions, loadLocalBundle]);
 
   const tableColumns = useMemo<Column<ReportTableRow>[]>(
@@ -207,7 +216,9 @@ export default function ModuleReportPage({ reportKey }: { reportKey: ReportKey }
   const openPrint = useCallback(() => {
     const query = buildSearchString(activeFilters);
     setPrinting(true);
-    const target = query ? `/print/reports/${reportKey}?${query}` : `/print/reports/${reportKey}`;
+    const params = new URLSearchParams(query);
+    params.set("slug", reportKey);
+    const target = `/print/reports?${params.toString()}`;
     window.open(target, "_blank", "noopener,noreferrer");
     window.setTimeout(() => setPrinting(false), 600);
   }, [activeFilters, reportKey]);
@@ -218,7 +229,7 @@ export default function ModuleReportPage({ reportKey }: { reportKey: ReportKey }
   return (
     <RequirePermission permission={permission ?? []} role={role}>
       <div className="mx-auto max-w-[1600px] p-6 lg:p-8">
-        <PageHeader title={definition.label} subtitle={definition.description}>
+        <PageHeader title={tr(definition.label)} subtitle={tr(definition.description)}>
           <div className="flex flex-wrap gap-3">
             <button
               type="button"
@@ -228,7 +239,7 @@ export default function ModuleReportPage({ reportKey }: { reportKey: ReportKey }
               disabled={refreshing}
               className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 disabled:cursor-not-allowed disabled:opacity-60 dark:border-[#2a2a3e] dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
             >
-              {refreshing ? "Syncing..." : "Sync Report"}
+              {refreshing ? tr("Syncing...") : tr("Sync Report")}
             </button>
             <button
               type="button"
@@ -236,7 +247,7 @@ export default function ModuleReportPage({ reportKey }: { reportKey: ReportKey }
               disabled={printing}
               className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-slate-800 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {printing ? "Opening..." : "Print Report"}
+              {printing ? tr("Opening...") : tr("Print Report")}
             </button>
           </div>
         </PageHeader>
@@ -248,26 +259,26 @@ export default function ModuleReportPage({ reportKey }: { reportKey: ReportKey }
           <div className="flex flex-col gap-6 xl:flex-row xl:items-end xl:justify-between">
             <div className="max-w-3xl">
               <div className="inline-flex rounded-full border border-white/25 bg-white/10 px-3 py-1 text-xs font-semibold uppercase tracking-[0.22em] text-white/80">
-                MIS Reports
+                {tr("MIS Reports")}
               </div>
-              <h2 className="mt-4 text-3xl font-semibold tracking-tight">{definition.label}</h2>
-              <p className="mt-2 max-w-2xl text-sm leading-7 text-white/85">{definition.description}</p>
+              <h2 className="mt-4 text-3xl font-semibold tracking-tight">{tr(definition.label)}</h2>
+              <p className="mt-2 max-w-2xl text-sm leading-7 text-white/85">{tr(definition.description)}</p>
             </div>
             <div className="grid gap-3 rounded-2xl border border-white/20 bg-white/10 p-4 text-sm backdrop-blur-sm sm:grid-cols-2">
               <div>
-                <div className="text-white/70">Scope</div>
-                <div className="mt-1 font-semibold">{bundle?.scopeLabel ?? "Loading..."}</div>
+                <div className="text-white/70">{tr("Scope")}</div>
+                <div className="mt-1 font-semibold">{bundle?.scopeLabel ? tr(bundle.scopeLabel) : tr("Loading...")}</div>
               </div>
               <div>
-                <div className="text-white/70">Generated</div>
-                <div className="mt-1 font-semibold">{bundle ? formatDateTimeLabel(bundle.generatedAt) : "Loading..."}</div>
+                <div className="text-white/70">{tr("Generated")}</div>
+                <div className="mt-1 font-semibold">{bundle ? formatDateTimeLabel(bundle.generatedAt) : tr("Loading...")}</div>
               </div>
               <div>
-                <div className="text-white/70">Mode</div>
-                <div className="mt-1 font-semibold">Offline-first cached data</div>
+                <div className="text-white/70">{tr("Mode")}</div>
+                <div className="mt-1 font-semibold">{tr("Offline-first cached data")}</div>
               </div>
               <div>
-                <div className="text-white/70">Prepared For</div>
+                <div className="text-white/70">{tr("Prepared For")}</div>
                 <div className="mt-1 font-semibold">{userName}</div>
               </div>
             </div>
@@ -328,41 +339,41 @@ export default function ModuleReportPage({ reportKey }: { reportKey: ReportKey }
                 onClick={() => setDraftFilters((prev) => ({ ...prev, ...currentMonthRange() }))}
                 className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:border-[#2a2a3e] dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
               >
-                This Month
+                {tr("This Month")}
               </button>
               <button
                 type="button"
                 onClick={() => setDraftFilters((prev) => ({ ...prev, ...last30DaysRange() }))}
                 className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:border-[#2a2a3e] dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
               >
-                Last 30 Days
+                {tr("Last 30 Days")}
               </button>
               <button
                 type="button"
                 onClick={resetFilters}
                 className="rounded-lg border border-slate-300 px-3 py-2 text-sm font-medium text-slate-700 hover:bg-slate-100 dark:border-[#2a2a3e] dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
               >
-                Reset
+                {tr("Reset")}
               </button>
               <button
                 type="button"
                 onClick={applyFilters}
                 className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-semibold text-white hover:bg-blue-700"
               >
-                Apply
+                {tr("Apply")}
               </button>
             </div>
           </div>
-          {warning ? <p className="mt-3 text-sm text-amber-600 dark:text-amber-400">{warning}</p> : null}
+          {warning ? <p className="mt-3 text-sm text-amber-600 dark:text-amber-400">{tr(warning)}</p> : null}
         </div>
 
         <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           {(bundle?.metrics ?? []).map((metric) => (
             <div key={metric.label} className="relative overflow-hidden rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
               <div className={`absolute inset-x-0 top-0 h-1 bg-gradient-to-r ${toneClasses(metric.tone)}`} />
-              <div className="text-sm font-medium text-slate-500 dark:text-slate-400">{metric.label}</div>
+              <div className="text-sm font-medium text-slate-500 dark:text-slate-400">{tr(metric.label)}</div>
               <div className="mt-3 text-3xl font-semibold tracking-tight text-slate-900 dark:text-white">{metric.value}</div>
-              {metric.hint ? <div className="mt-2 text-xs text-slate-500 dark:text-slate-400">{metric.hint}</div> : null}
+              {metric.hint ? <div className="mt-2 text-xs text-slate-500 dark:text-slate-400">{tr(metric.hint)}</div> : null}
             </div>
           ))}
         </div>
@@ -378,8 +389,8 @@ export default function ModuleReportPage({ reportKey }: { reportKey: ReportKey }
             {(bundle?.sections ?? []).map((section) => (
               <div key={section.key} className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
                 <div className="mb-4">
-                  <h2 className="text-lg font-semibold text-slate-900 dark:text-white">{section.title}</h2>
-                  {section.subtitle ? <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{section.subtitle}</p> : null}
+                  <h2 className="text-lg font-semibold text-slate-900 dark:text-white">{tr(section.title)}</h2>
+                  {section.subtitle ? <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{tr(section.subtitle)}</p> : null}
                 </div>
                 <DataTable
                   columns={sectionColumns[section.key] ?? []}
@@ -403,8 +414,8 @@ export default function ModuleReportPage({ reportKey }: { reportKey: ReportKey }
 
         <div className="mt-8 rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
           <div className="mb-4">
-            <h2 className="text-lg font-semibold text-slate-900 dark:text-white">{bundle?.table.title ?? "Report Table"}</h2>
-            {bundle?.table.subtitle ? <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{bundle.table.subtitle}</p> : null}
+            <h2 className="text-lg font-semibold text-slate-900 dark:text-white">{tr(bundle?.table.title ?? "Report Table")}</h2>
+            {bundle?.table.subtitle ? <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{tr(bundle.table.subtitle)}</p> : null}
           </div>
 
           <DataTable
@@ -420,7 +431,7 @@ export default function ModuleReportPage({ reportKey }: { reportKey: ReportKey }
           />
           {!loading && bundle && bundle.table.rows.length === 0 ? (
             <div className="mt-4 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-center text-sm text-slate-500 dark:border-[#2a2a3e] dark:bg-[#0a0a0f] dark:text-slate-400">
-              {bundle.emptyMessage}
+              {tr(bundle.emptyMessage)}
             </div>
           ) : null}
         </div>

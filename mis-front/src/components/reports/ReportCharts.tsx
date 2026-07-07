@@ -18,6 +18,7 @@ import {
 import { motion } from "framer-motion";
 
 import { useTheme } from "../../../app/context/ThemeContext";
+import { useLanguage } from "../../../app/context/LanguageContext";
 import type { ReportChart } from "@/modules/reports/reports.types";
 
 const PIE_COLORS = ["#2563eb", "#10b981", "#f59e0b", "#ef4444", "#8b5cf6", "#0ea5e9", "#14b8a6", "#f97316"];
@@ -31,6 +32,7 @@ function valueFormatter(value: number | string): string {
 
 export function ReportCharts({ charts }: { charts: ReportChart[] }) {
   const { theme } = useTheme();
+  const { tr } = useLanguage();
   const isDark = theme === "dark";
   const axisColor = isDark ? "#94a3b8" : "#64748b";
   const gridColor = isDark ? "#1e293b" : "#e2e8f0";
@@ -69,8 +71,8 @@ export function ReportCharts({ charts }: { charts: ReportChart[] }) {
           className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]"
         >
           <div className="mb-5">
-            <h3 className="text-lg font-semibold text-slate-900 dark:text-white">{chart.title}</h3>
-            {chart.subtitle ? <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{chart.subtitle}</p> : null}
+            <h3 className="text-lg font-semibold text-slate-900 dark:text-white">{tr(chart.title)}</h3>
+            {chart.subtitle ? <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">{tr(chart.subtitle)}</p> : null}
           </div>
           <div className="h-[320px] w-full">
             <ResponsiveContainer width="100%" height="100%">
@@ -92,31 +94,33 @@ export function ReportCharts({ charts }: { charts: ReportChart[] }) {
                     contentStyle={tooltipContentStyle}
                     itemStyle={tooltipItemStyle}
                     labelStyle={tooltipLabelStyle}
-                    formatter={(value: number | string | undefined) => [valueFormatter(value ?? ""), chart.series[0]?.label ?? "Value"]}
+                    formatter={(value: number | string | undefined) => [valueFormatter(value ?? ""), tr(chart.series[0]?.label ?? "Value")]}
+                    labelFormatter={(value) => tr(String(value))}
                   />
                   <Legend
-                    formatter={(value) => <span style={{ color: axisColor, fontWeight: 500 }}>{value}</span>}
+                    formatter={(value) => <span style={{ color: axisColor, fontWeight: 500 }}>{tr(String(value))}</span>}
                   />
                 </PieChart>
               ) : chart.type === "line" ? (
                 <LineChart data={chart.data} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
-                  <XAxis dataKey={chart.categoryKey} tick={{ fill: axisColor, fontSize: 12 }} axisLine={false} tickLine={false} />
+                  <XAxis dataKey={chart.categoryKey} tick={{ fill: axisColor, fontSize: 12 }} axisLine={false} tickLine={false} tickFormatter={(value) => tr(String(value))} />
                   <YAxis tick={{ fill: axisColor, fontSize: 12 }} axisLine={false} tickLine={false} />
                   <Tooltip
                     contentStyle={tooltipContentStyle}
                     itemStyle={tooltipItemStyle}
                     labelStyle={tooltipLabelStyle}
+                    labelFormatter={(value) => tr(String(value))}
                   />
                   <Legend
-                    formatter={(value) => <span style={{ color: axisColor, fontWeight: 500 }}>{value}</span>}
+                    formatter={(value) => <span style={{ color: axisColor, fontWeight: 500 }}>{tr(String(value))}</span>}
                   />
                   {chart.series.map((series) => (
                     <Line
                       key={series.key}
                       type="monotone"
                       dataKey={series.key}
-                      name={series.label}
+                      name={tr(series.label)}
                       stroke={series.color}
                       strokeWidth={3}
                       dot={{ r: 3, fill: series.color }}
@@ -127,18 +131,19 @@ export function ReportCharts({ charts }: { charts: ReportChart[] }) {
               ) : (
                 <BarChart data={chart.data} margin={{ top: 10, right: 10, left: 0, bottom: 0 }}>
                   <CartesianGrid strokeDasharray="3 3" stroke={gridColor} vertical={false} />
-                  <XAxis dataKey={chart.categoryKey} tick={{ fill: axisColor, fontSize: 12 }} axisLine={false} tickLine={false} />
+                  <XAxis dataKey={chart.categoryKey} tick={{ fill: axisColor, fontSize: 12 }} axisLine={false} tickLine={false} tickFormatter={(value) => tr(String(value))} />
                   <YAxis tick={{ fill: axisColor, fontSize: 12 }} axisLine={false} tickLine={false} />
                   <Tooltip
                     contentStyle={tooltipContentStyle}
                     itemStyle={tooltipItemStyle}
                     labelStyle={tooltipLabelStyle}
+                    labelFormatter={(value) => tr(String(value))}
                   />
                   <Legend
-                    formatter={(value) => <span style={{ color: axisColor, fontWeight: 500 }}>{value}</span>}
+                    formatter={(value) => <span style={{ color: axisColor, fontWeight: 500 }}>{tr(String(value))}</span>}
                   />
                   {chart.series.map((series) => (
-                    <Bar key={series.key} dataKey={series.key} name={series.label} fill={series.color} radius={[6, 6, 0, 0]} />
+                    <Bar key={series.key} dataKey={series.key} name={tr(series.label)} fill={series.color} radius={[6, 6, 0, 0]} />
                   ))}
                 </BarChart>
               )}

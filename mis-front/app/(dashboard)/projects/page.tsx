@@ -8,7 +8,7 @@ import { DataTable, type Column } from "@/components/ui/DataTable";
 import { FormField } from "@/components/ui/FormField";
 import { Modal } from "@/components/ui/modal";
 import { PageHeader } from "@/components/ui/PageHeader";
-import type { EmployeeRow, ProjectRow } from "@/db/localDB";
+import type { EmployeeRow, ProjectRow, TownshipRow } from "@/db/localDB";
 import { notifyError } from "@/lib/notify";
 import { employeePullToLocal, employeesListLocal } from "@/modules/employees/employees.repo";
 import {
@@ -19,6 +19,15 @@ import {
   projectUpdate,
   type ProjectInput,
 } from "@/modules/projects/projects.repo";
+import {
+  townshipCreate,
+  townshipDelete,
+  townshipsListLocal,
+  townshipsPullToLocal,
+  townshipUpdate,
+  type TownshipInput,
+} from "@/modules/townships/townships.repo";
+import { useLanguage } from "../../context/LanguageContext";
 
 type SyncCompleteDetail = { syncedAny?: boolean; cleaned?: boolean; entities?: string[] };
 type ProjectFormState = {
@@ -28,12 +37,19 @@ type ProjectFormState = {
   start_date: string;
   end_date: string;
 };
-type ProjectTableRow = ProjectRow & { assigned_employee_names: string };
+type TownshipFormState = {
+  code: string;
+  name: string;
+  location: string;
+  status: "active" | "inactive";
+  notes: string;
+};
+type ProjectTableRow = ProjectRow & { assigned_employee_names: string; township_count_value: number };
 type ProjectAssignmentDraft = { id: string; name: string; job_title?: string | null };
 
 const LOCAL_PAGE_SIZE = 500;
 const TABLE_PAGE_SIZE = 10;
-const PROJECT_SYNC_ENTITIES = new Set(["projects", "employees"]);
+const PROJECT_SYNC_ENTITIES = new Set(["projects", "employees", "townships"]);
 
 function toDateLabel(value?: number | null): string {
   if (!value || !Number.isFinite(value)) return "-";
@@ -47,6 +63,16 @@ function createEmptyForm(): ProjectFormState {
     status: "planned",
     start_date: "",
     end_date: "",
+  };
+}
+
+function createEmptyTownshipForm(): TownshipFormState {
+  return {
+    code: "",
+    name: "",
+    location: "",
+    status: "active",
+    notes: "",
   };
 }
 
@@ -65,6 +91,16 @@ function normalizeForm(row: ProjectRow): ProjectFormState {
     status: row.status === "active" || row.status === "completed" ? row.status : "planned",
     start_date: toDateInput(row.start_date),
     end_date: toDateInput(row.end_date),
+  };
+}
+
+function normalizeTownshipForm(row: TownshipRow): TownshipFormState {
+  return {
+    code: row.code || "",
+    name: row.name || "",
+    location: row.location || "",
+    status: String(row.status ?? "").trim().toLowerCase() === "inactive" ? "inactive" : "active",
+    notes: row.notes || "",
   };
 }
 
@@ -92,32 +128,43 @@ function buildAssignmentPayload(project: ProjectRow, assignedEmployeeIds: string
 }
 
 export default function ProjectsPage() {
+  const { tr } = useLanguage();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [rows, setRows] = useState<ProjectRow[]>([]);
   const [employees, setEmployees] = useState<EmployeeRow[]>([]);
+  const [townships, setTownships] = useState<TownshipRow[]>([]);
   const [formOpen, setFormOpen] = useState(false);
   const [editing, setEditing] = useState<ProjectRow | null>(null);
   const [assignmentProject, setAssignmentProject] = useState<ProjectRow | null>(null);
   const [assignmentDraftIds, setAssignmentDraftIds] = useState<string[]>([]);
   const [assignmentSaving, setAssignmentSaving] = useState(false);
   const [assignmentError, setAssignmentError] = useState<string | null>(null);
+  const [townshipProject, setTownshipProject] = useState<ProjectRow | null>(null);
+  const [editingTownship, setEditingTownship] = useState<TownshipRow | null>(null);
+  const [townshipFormOpen, setTownshipFormOpen] = useState(false);
+  const [townshipForm, setTownshipForm] = useState<TownshipFormState>(createEmptyTownshipForm());
+  const [townshipSaving, setTownshipSaving] = useState(false);
+  const [townshipError, setTownshipError] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<ProjectRow | null>(null);
+  const [pendingTownshipDelete, setPendingTownshipDelete] = useState<TownshipRow | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
   const [form, setForm] = useState<ProjectFormState>(createEmptyForm());
 
   const loadLocal = useCallback(async () => {
-    const [projectPage, employeePage] = await Promise.all([
+    const [projectPage, employeePage, townshipPage] = await Promise.all([
       projectsListLocal({ page: 1, pageSize: LOCAL_PAGE_SIZE }),
       employeesListLocal({ page: 1, pageSize: LOCAL_PAGE_SIZE }),
+      townshipsListLocal({ page: 1, pageSize: LOCAL_PAGE_SIZE }),
     ]);
     setRows(projectPage.items);
     setEmployees(employeePage.items);
+    setTownships(townshipPage.items);
   }, []);
 
   const refresh = useCallback(async (options?: { showLoader?: boolean; entitiesToPull?: string[] }) => {
     const showLoader = options?.showLoader ?? true;
-    const entitiesToPull = options?.entitiesToPull ?? ["projects", "employees"];
+    const entitiesToPull = options?.entitiesToPull ?? ["projects", "employees", "townships"];
 
     if (showLoader) setLoading(true);
     try {
@@ -129,6 +176,7 @@ export default function ProjectsPage() {
         const tasks: Promise<unknown>[] = [];
         if (entitiesToPull.includes("projects")) tasks.push(projectsPullToLocal());
         if (entitiesToPull.includes("employees")) tasks.push(employeePullToLocal());
+        if (entitiesToPull.includes("townships")) tasks.push(townshipsPullToLocal());
         await Promise.all(tasks);
       } catch {
         pullFailed = true;
@@ -136,12 +184,12 @@ export default function ProjectsPage() {
 
       await loadLocal();
       if (pullFailed && rows.length === 0) {
-        notifyError("Unable to refresh projects from server. Using local data only.");
+        notifyError(tr("Unable to refresh projects from server. Using local data only."));
       }
     } finally {
       if (showLoader) setLoading(false);
     }
-  }, [loadLocal, rows.length]);
+  }, [loadLocal, rows.length, tr]);
 
   useEffect(() => {
     void refresh();
@@ -170,7 +218,8 @@ export default function ProjectsPage() {
     planned: rows.filter((row) => row.status === "planned").length,
     active: rows.filter((row) => row.status === "active").length,
     completed: rows.filter((row) => row.status === "completed").length,
-  }), [rows]);
+    townships: townships.length,
+  }), [rows, townships.length]);
 
   const openCreate = useCallback(() => {
     setEditing(null);
@@ -205,6 +254,41 @@ export default function ProjectsPage() {
     setAssignmentDraftIds([]);
     setAssignmentSaving(false);
     setAssignmentError(null);
+  }, [tr]);
+
+  const resetTownshipForm = useCallback(() => {
+    setEditingTownship(null);
+    setTownshipForm(createEmptyTownshipForm());
+    setTownshipError(null);
+  }, []);
+
+  const openTownshipManager = useCallback((row: ProjectRow) => {
+    if (!(Number(row.id ?? 0) > 0) || !row.uuid) {
+      notifyError(tr("This project is not ready for township management yet."));
+      return;
+    }
+
+    setTownshipProject(row);
+    setTownshipFormOpen(true);
+    setEditingTownship(null);
+    setTownshipForm(createEmptyTownshipForm());
+    setTownshipError(null);
+  }, []);
+
+  const closeTownshipManager = useCallback(() => {
+    setTownshipFormOpen(false);
+    setTownshipProject(null);
+    setEditingTownship(null);
+    setTownshipForm(createEmptyTownshipForm());
+    setTownshipSaving(false);
+    setTownshipError(null);
+    setPendingTownshipDelete(null);
+  }, []);
+
+  const openTownshipEdit = useCallback((row: TownshipRow) => {
+    setEditingTownship(row);
+    setTownshipForm(normalizeTownshipForm(row));
+    setTownshipError(null);
   }, []);
 
   const submitForm = useCallback(async () => {
@@ -229,11 +313,11 @@ export default function ProjectsPage() {
       closeForm();
       await loadLocal();
     } catch (error: unknown) {
-      setFormError(error instanceof Error ? error.message : "Unable to save project.");
+      setFormError(error instanceof Error ? tr(error.message) : tr("Unable to save project."));
     } finally {
       setSaving(false);
     }
-  }, [closeForm, editing?.uuid, form, loadLocal, saving]);
+  }, [closeForm, editing?.uuid, form, loadLocal, saving, tr]);
 
   const confirmDelete = useCallback(async () => {
     if (!pendingDelete) return;
@@ -246,6 +330,51 @@ export default function ProjectsPage() {
     }
   }, [loadLocal, pendingDelete]);
 
+  const submitTownship = useCallback(async () => {
+    if (!townshipProject?.id || !townshipProject.uuid || townshipSaving) return;
+
+    setTownshipSaving(true);
+    setTownshipError(null);
+    try {
+      const payload: TownshipInput = {
+        project_id: Number(townshipProject.id),
+        project_uuid: townshipProject.uuid,
+        code: townshipForm.code,
+        name: townshipForm.name,
+        location: townshipForm.location || null,
+        status: townshipForm.status,
+        notes: townshipForm.notes || null,
+      };
+
+      if (editingTownship?.uuid) {
+        await townshipUpdate(editingTownship.uuid, payload);
+      } else {
+        await townshipCreate(payload);
+      }
+
+      resetTownshipForm();
+      await loadLocal();
+    } catch (error: unknown) {
+      setTownshipError(error instanceof Error ? tr(error.message) : tr("Unable to save township."));
+    } finally {
+      setTownshipSaving(false);
+    }
+  }, [editingTownship?.uuid, loadLocal, resetTownshipForm, townshipForm, townshipProject?.id, townshipProject?.uuid, townshipSaving, tr]);
+
+  const confirmTownshipDelete = useCallback(async () => {
+    if (!pendingTownshipDelete?.uuid) return;
+    try {
+      await townshipDelete(pendingTownshipDelete.uuid);
+      if (editingTownship?.uuid === pendingTownshipDelete.uuid) {
+        resetTownshipForm();
+      }
+      setPendingTownshipDelete(null);
+      await loadLocal();
+    } catch {
+      // Repo already surfaces a readable message.
+    }
+  }, [editingTownship?.uuid, loadLocal, pendingTownshipDelete, resetTownshipForm]);
+
   const submitAssignment = useCallback(async () => {
     if (!assignmentProject?.uuid || assignmentSaving) return;
     setAssignmentSaving(true);
@@ -255,16 +384,46 @@ export default function ProjectsPage() {
       closeAssignmentModal();
       await loadLocal();
     } catch (error: unknown) {
-      setAssignmentError(error instanceof Error ? error.message : "Unable to save employee assignments.");
+      setAssignmentError(error instanceof Error ? tr(error.message) : tr("Unable to save employee assignments."));
     } finally {
       setAssignmentSaving(false);
     }
-  }, [assignmentDraftIds, assignmentProject, assignmentSaving, closeAssignmentModal, loadLocal]);
+  }, [assignmentDraftIds, assignmentProject, assignmentSaving, closeAssignmentModal, loadLocal, tr]);
+
+  const townshipsByProjectId = useMemo(() => {
+    const map = new Map<number, TownshipRow[]>();
+
+    for (const township of townships) {
+      const projectId = Number(township.project_id ?? 0);
+      if (!(projectId > 0)) continue;
+      const current = map.get(projectId) ?? [];
+      current.push(township);
+      map.set(projectId, current);
+    }
+
+    for (const [projectId, items] of map.entries()) {
+      map.set(
+        projectId,
+        [...items].sort((left, right) => `${left.code} ${left.name}`.localeCompare(`${right.code} ${right.name}`))
+      );
+    }
+
+    return map;
+  }, [townships]);
+
+  const activeProjectTownships = useMemo(
+    () => (townshipProject?.id ? townshipsByProjectId.get(Number(townshipProject.id)) ?? [] : []),
+    [townshipProject?.id, townshipsByProjectId]
+  );
 
   const tableRows = useMemo<ProjectTableRow[]>(() => rows.map((row) => ({
     ...row,
     assigned_employee_names: (row.assigned_employees ?? []).map((employee) => employee.name ?? "").filter(Boolean).join(", "),
-  })), [rows]);
+    township_count_value:
+      (typeof row.id === "number" && Number.isFinite(row.id)
+        ? townshipsByProjectId.get(Number(row.id))?.length
+        : undefined) ?? row.township_count ?? 0,
+  })), [rows, townshipsByProjectId]);
 
   const assignedEmployeeDrafts = useMemo<ProjectAssignmentDraft[]>(
     () =>
@@ -310,6 +469,24 @@ export default function ProjectsPage() {
   const columns = useMemo<Column<ProjectTableRow>[]>(() => [
     { key: "name", label: "Project", render: (item) => <span className="font-semibold">{item.name}</span> },
     { key: "location", label: "Location", render: (item) => item.location || "-" },
+    {
+      key: "township_count_value",
+      label: "Townships",
+      render: (item) => (
+        <div className="flex min-w-[9rem] flex-col items-start gap-2">
+          <span className="text-sm text-slate-700 dark:text-slate-300">
+            {item.township_count_value} {tr(item.township_count_value === 1 ? "township" : "townships")}
+          </span>
+          <button
+            type="button"
+            onClick={() => openTownshipManager(item)}
+            className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200 dark:hover:bg-emerald-500/20"
+          >
+            {tr("Manage Townships")}
+          </button>
+        </div>
+      ),
+    },
     { key: "project_manager_name", label: "Manager", render: (item) => item.project_manager_name || "-" },
     {
       key: "assigned_employee_names",
@@ -319,14 +496,14 @@ export default function ProjectsPage() {
         return (
           <div className="flex min-w-[8rem] flex-col items-start gap-2">
             <span className="text-sm text-slate-700 dark:text-slate-300">
-              {count ? `${count} employee${count === 1 ? "" : "s"} assigned` : "No employees assigned"}
+              {count ? `${count} ${tr(count === 1 ? "employee assigned" : "employees assigned")}` : tr("No employees assigned")}
             </span>
             <button
               type="button"
               onClick={() => openAssignmentModal(item)}
               className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-200 dark:hover:bg-blue-500/20"
             >
-              Assign Employee
+              {tr("Assign Employee")}
             </button>
           </div>
         );
@@ -336,7 +513,7 @@ export default function ProjectsPage() {
     { key: "start_date", label: "Start", render: (item) => toDateLabel(item.start_date) },
     { key: "end_date", label: "End", render: (item) => toDateLabel(item.end_date) },
     { key: "updated_at", label: "Updated", render: (item) => toDateLabel(item.updated_at) },
-  ], [openAssignmentModal]);
+  ], [openAssignmentModal, openTownshipManager, tr]);
 
   return (
     <RequirePermission permission={["projects.view", "inventory.request"]}>
@@ -348,22 +525,22 @@ export default function ProjectsPage() {
               onClick={() => { void refresh(); }}
               className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
             >
-              Sync Projects
+              {tr("Sync Projects")}
             </button>
             <button
               type="button"
               onClick={openCreate}
               className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-700"
             >
-              Create Project
+              {tr("Create Project")}
             </button>
           </div>
         </PageHeader>
 
-        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
-          {[{ label: "Total", value: summary.total }, { label: "Planned", value: summary.planned }, { label: "Active", value: summary.active }, { label: "Completed", value: summary.completed }].map((card) => (
+        <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-5">
+          {[{ label: "Total", value: summary.total }, { label: "Planned", value: summary.planned }, { label: "Active", value: summary.active }, { label: "Completed", value: summary.completed }, { label: "Townships", value: summary.townships }].map((card) => (
             <div key={card.label} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
-              <div className="text-sm font-medium text-slate-500">{card.label}</div>
+              <div className="text-sm font-medium text-slate-500">{tr(card.label)}</div>
               <div className="mt-2 text-3xl font-semibold text-slate-900 dark:text-white">{card.value}</div>
             </div>
           ))}
@@ -384,20 +561,20 @@ export default function ProjectsPage() {
               <div className="space-y-4">
                 <div className="grid gap-3 md:grid-cols-3">
                   <div>
-                    <div className="text-xs uppercase tracking-wide text-slate-500">Manager</div>
+                    <div className="text-xs uppercase tracking-wide text-slate-500">{tr("Manager")}</div>
                     <div className="mt-1 font-medium text-slate-900 dark:text-white">{row.project_manager_name || "-"}</div>
                   </div>
                   <div>
-                    <div className="text-xs uppercase tracking-wide text-slate-500">Start</div>
+                    <div className="text-xs uppercase tracking-wide text-slate-500">{tr("Start")}</div>
                     <div className="mt-1 font-medium text-slate-900 dark:text-white">{toDateLabel(row.start_date)}</div>
                   </div>
                   <div>
-                    <div className="text-xs uppercase tracking-wide text-slate-500">End</div>
+                    <div className="text-xs uppercase tracking-wide text-slate-500">{tr("End")}</div>
                     <div className="mt-1 font-medium text-slate-900 dark:text-white">{toDateLabel(row.end_date)}</div>
                   </div>
                 </div>
                 <div>
-                  <div className="text-xs uppercase tracking-wide text-slate-500">Assigned Employees</div>
+                  <div className="text-xs uppercase tracking-wide text-slate-500">{tr("Assigned Employees")}</div>
                   {row.assigned_employees?.length ? (
                     <div className="mt-3 flex flex-wrap gap-2">
                       {row.assigned_employees.map((employee) => (
@@ -407,7 +584,46 @@ export default function ProjectsPage() {
                       ))}
                     </div>
                   ) : (
-                    <div className="mt-1 text-sm text-slate-500">No employees assigned.</div>
+                    <div className="mt-1 text-sm text-slate-500">{tr("No employees assigned.")}</div>
+                  )}
+                </div>
+                <div>
+                  <div className="mb-2 flex items-center justify-between gap-3">
+                    <div className="text-xs uppercase tracking-wide text-slate-500">{tr("Townships")}</div>
+                    <button
+                      type="button"
+                      onClick={() => openTownshipManager(row)}
+                      className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200 dark:hover:bg-emerald-500/20"
+                    >
+                      {tr("Manage Townships")}
+                    </button>
+                  </div>
+                  {(townshipsByProjectId.get(Number(row.id ?? 0)) ?? []).length ? (
+                    <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
+                      {(townshipsByProjectId.get(Number(row.id ?? 0)) ?? []).map((township) => (
+                        <div
+                          key={township.uuid}
+                          className="rounded-lg border border-slate-200 bg-slate-50 px-3 py-3 text-xs dark:border-[#2a2a3e] dark:bg-[#0a0a0f]"
+                        >
+                          <div className="font-semibold text-slate-900 dark:text-white">
+                            {township.code} - {township.name}
+                          </div>
+                          <div className="mt-1 text-slate-500">{township.location || tr("No township location")}</div>
+                          <div className="mt-2 flex items-center justify-between gap-3">
+                            <Badge color={String(township.status ?? "").trim().toLowerCase() === "inactive" ? "slate" : "emerald"}>
+                              {township.status || "active"}
+                            </Badge>
+                            <span className="text-slate-500">
+                              {Number(township.apartment_count ?? 0)} {tr(Number(township.apartment_count ?? 0) === 1 ? "apartment" : "apartments")}
+                            </span>
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+                  ) : (
+                    <div className="mt-1 text-sm text-slate-500">
+                      {tr("No townships added yet. Create at least one township before assigning apartments.")}
+                    </div>
                   )}
                 </div>
               </div>
@@ -416,7 +632,7 @@ export default function ProjectsPage() {
         </div>
       </div>
 
-      <Modal isOpen={formOpen} onClose={closeForm} title={editing ? "Edit Project" : "Create Project"} size="lg">
+      <Modal isOpen={formOpen} onClose={closeForm} title={editing ? tr("Edit Project") : tr("Create Project")} size="lg">
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <FormField label="Project Name" value={form.name} onChange={(value) => setForm((prev) => ({ ...prev, name: String(value) }))} required />
@@ -443,7 +659,7 @@ export default function ProjectsPage() {
               onClick={closeForm}
               className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
             >
-              Cancel
+              {tr("Cancel")}
             </button>
             <button
               type="button"
@@ -451,7 +667,7 @@ export default function ProjectsPage() {
               onClick={() => { void submitForm(); }}
               className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {saving ? "Saving..." : editing ? "Update Project" : "Create Project"}
+              {saving ? tr("Saving...") : editing ? tr("Update Project") : tr("Create Project")}
             </button>
           </div>
         </div>
@@ -460,18 +676,18 @@ export default function ProjectsPage() {
       <Modal
         isOpen={Boolean(assignmentProject)}
         onClose={closeAssignmentModal}
-        title={assignmentProject ? `Assign Employees To ${assignmentProject.name}` : "Assign Employees To Project"}
+        title={assignmentProject ? `${tr("Assign Employees To")} ${assignmentProject.name}` : tr("Assign Employees To Project")}
         size="xl"
       >
         <div className="space-y-4">
           <div className="flex items-center justify-between gap-3">
             <div>
-              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">Available Employees</h3>
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{tr("Available Employees")}</h3>
               <p className="text-xs text-slate-500">
-                Choose employees for {assignmentProject?.name || "this project"} from the list below.
+                {tr("Choose employees for")} {assignmentProject?.name || tr("this project")} {tr("from the list below.")}
               </p>
             </div>
-            <div className="text-xs text-slate-500">{assignedEmployeeDrafts.length} selected</div>
+            <div className="text-xs text-slate-500">{assignedEmployeeDrafts.length} {tr("selected")}</div>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
@@ -495,16 +711,16 @@ export default function ProjectsPage() {
                   />
                   <div className="min-w-0">
                     <div className="text-sm font-semibold text-slate-900 dark:text-white">{fullName}</div>
-                    <div className="mt-1 text-xs text-slate-500">{employee.job_title || "Employee"}</div>
+                    <div className="mt-1 text-xs text-slate-500">{employee.job_title || tr("Employee")}</div>
                   </div>
                 </label>
               );
             })}
           </div>
-          {!employees.length && <div className="rounded-lg border border-dashed border-slate-200 px-4 py-5 text-sm text-slate-500 dark:border-[#2a2a3e]">No employees available yet.</div>}
+          {!employees.length && <div className="rounded-lg border border-dashed border-slate-200 px-4 py-5 text-sm text-slate-500 dark:border-[#2a2a3e]">{tr("No employees available yet.")}</div>}
 
           <div className="rounded-xl border border-slate-200 p-4 dark:border-[#2a2a3e]">
-            <div className="text-sm font-semibold text-slate-900 dark:text-white">Assigned Employees</div>
+            <div className="text-sm font-semibold text-slate-900 dark:text-white">{tr("Assigned Employees")}</div>
             {assignedEmployeeDrafts.length ? (
               <div className="mt-3 flex flex-wrap gap-2">
                 {assignedEmployeeDrafts.map((employee) => (
@@ -514,7 +730,7 @@ export default function ProjectsPage() {
                 ))}
               </div>
             ) : (
-              <div className="mt-2 text-sm text-slate-500">No employees assigned yet.</div>
+              <div className="mt-2 text-sm text-slate-500">{tr("No employees assigned yet.")}</div>
             )}
           </div>
 
@@ -526,7 +742,7 @@ export default function ProjectsPage() {
               onClick={closeAssignmentModal}
               className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
             >
-              Cancel
+              {tr("Cancel")}
             </button>
             <button
               type="button"
@@ -534,8 +750,166 @@ export default function ProjectsPage() {
               onClick={() => { void submitAssignment(); }}
               className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {assignmentSaving ? "Saving..." : "Save Assignment"}
+              {assignmentSaving ? tr("Saving...") : tr("Save Assignment")}
             </button>
+          </div>
+        </div>
+      </Modal>
+
+      <Modal
+        isOpen={townshipFormOpen && Boolean(townshipProject)}
+        onClose={closeTownshipManager}
+        title={townshipProject ? `${tr("Manage Townships For")} ${townshipProject.name}` : tr("Manage Townships")}
+        size="xl"
+      >
+        <div className="space-y-5">
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-[#2a2a3e] dark:bg-[#0a0a0f]">
+            <div className="text-sm font-semibold text-slate-900 dark:text-white">{tr("Standard Apartment Structure")}</div>
+            <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+              {tr("For this system, the recommended structure is Project -> Township -> Apartment. Create the project first, then add one or more townships under that project, and finally assign apartments to the correct township.")}
+            </p>
+          </div>
+
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
+            <FormField
+              label="Township Code"
+              value={townshipForm.code}
+              onChange={(value) => setTownshipForm((prev) => ({ ...prev, code: String(value).toUpperCase() }))}
+              required
+            />
+            <FormField
+              label="Township Name"
+              value={townshipForm.name}
+              onChange={(value) => setTownshipForm((prev) => ({ ...prev, name: String(value) }))}
+              required
+            />
+            <FormField
+              label="Location"
+              value={townshipForm.location}
+              onChange={(value) => setTownshipForm((prev) => ({ ...prev, location: String(value) }))}
+            />
+            <FormField
+              label="Status"
+              type="select"
+              value={townshipForm.status}
+              onChange={(value) => setTownshipForm((prev) => ({ ...prev, status: String(value) as TownshipFormState["status"] }))}
+              options={[
+                { value: "active", label: "Active" },
+                { value: "inactive", label: "Inactive" },
+              ]}
+              required
+            />
+          </div>
+
+          <FormField
+            label="Notes"
+            type="textarea"
+            value={townshipForm.notes}
+            onChange={(value) => setTownshipForm((prev) => ({ ...prev, notes: String(value) }))}
+            rows={3}
+          />
+
+          {townshipError && <p className="text-sm text-red-600">{townshipError}</p>}
+
+          <div className="flex justify-end gap-3">
+            {editingTownship ? (
+              <button
+                type="button"
+                onClick={resetTownshipForm}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
+              >
+                {tr("Clear Form")}
+              </button>
+            ) : null}
+            <button
+              type="button"
+              onClick={closeTownshipManager}
+              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
+            >
+              {tr("Close")}
+            </button>
+            <button
+              type="button"
+              disabled={townshipSaving || !townshipProject}
+              onClick={() => { void submitTownship(); }}
+              className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {townshipSaving ? tr("Saving...") : editingTownship ? tr("Update Township") : tr("Add Township")}
+            </button>
+          </div>
+
+          <div className="rounded-xl border border-slate-200 p-4 dark:border-[#2a2a3e]">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <div className="text-sm font-semibold text-slate-900 dark:text-white">{tr("Townships Under This Project")}</div>
+                <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                  {tr("Apartments should be assigned to one of these townships, not directly to the project.")}
+                </p>
+              </div>
+              <Badge color="blue">
+                {activeProjectTownships.length} {tr(activeProjectTownships.length === 1 ? "Township" : "Townships")}
+              </Badge>
+            </div>
+
+            {activeProjectTownships.length ? (
+              <div className="mt-4 space-y-3">
+                {activeProjectTownships.map((township) => (
+                  <div
+                    key={township.uuid}
+                    className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-[#2a2a3e] dark:bg-[#0a0a0f]"
+                  >
+                    <div className="flex flex-wrap items-start justify-between gap-3">
+                      <div>
+                        <div className="text-sm font-semibold text-slate-900 dark:text-white">
+                          {township.code} - {township.name}
+                        </div>
+                        <div className="mt-1 text-xs text-slate-500 dark:text-slate-400">
+                          {township.location || tr("No township location recorded")}
+                        </div>
+                        {township.notes ? (
+                          <div className="mt-2 text-xs text-slate-500 dark:text-slate-400">{township.notes}</div>
+                        ) : null}
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        <Badge color={String(township.status ?? "").trim().toLowerCase() === "inactive" ? "slate" : "emerald"}>
+                          {township.status || "active"}
+                        </Badge>
+                        <Badge color="blue">
+                          {Number(township.apartment_count ?? 0)} {tr(Number(township.apartment_count ?? 0) === 1 ? "apartment" : "apartments")}
+                        </Badge>
+                      </div>
+                    </div>
+
+                    <div className="mt-3 flex flex-wrap items-center justify-between gap-3">
+                      <div className="text-xs text-slate-500 dark:text-slate-400">
+                        {tr("Updated")} {toDateLabel(township.updated_at)}
+                      </div>
+                      <div className="flex gap-2">
+                        <button
+                          type="button"
+                          onClick={() => openTownshipEdit(township)}
+                          className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-semibold text-amber-700 transition-colors hover:bg-amber-100 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200 dark:hover:bg-amber-500/20"
+                        >
+                          {tr("Edit")}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setPendingTownshipDelete(township)}
+                          className="rounded-lg border border-red-200 bg-red-50 px-3 py-1.5 text-xs font-semibold text-red-700 transition-colors hover:bg-red-100 dark:border-red-500/30 dark:bg-red-500/10 dark:text-red-200 dark:hover:bg-red-500/20"
+                        >
+                          {tr("Delete")}
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            ) : (
+              <div className="mt-4 rounded-lg border border-dashed border-slate-200 px-4 py-5 text-sm text-slate-500 dark:border-[#2a2a3e]">
+                {tr("No townships added yet. Add the first township now so apartments can be organized correctly.")}
+              </div>
+            )}
           </div>
         </div>
       </Modal>
@@ -544,8 +918,16 @@ export default function ProjectsPage() {
         isOpen={Boolean(pendingDelete)}
         onClose={() => setPendingDelete(null)}
         onConfirm={() => { void confirmDelete(); }}
-        title="Delete Project"
-        message="Are you sure you want to delete this project? This delete will also sync when the device is online."
+        title={tr("Delete Project")}
+        message={tr("Are you sure you want to delete this project? This delete will also sync when the device is online.")}
+      />
+
+      <ConfirmDialog
+        isOpen={Boolean(pendingTownshipDelete)}
+        onClose={() => setPendingTownshipDelete(null)}
+        onConfirm={() => { void confirmTownshipDelete(); }}
+        title={tr("Delete Township")}
+        message={tr("Are you sure you want to delete this township? Apartments should be reassigned before removing a township that is already in use.")}
       />
     </RequirePermission>
   );

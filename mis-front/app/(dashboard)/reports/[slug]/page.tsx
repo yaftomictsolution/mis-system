@@ -1,6 +1,31 @@
 import ModuleReportPage from "@/components/reports/ModuleReportPage";
 import { isReportKey } from "@/modules/reports/reports.types";
 
+const REPORT_SLUGS = [
+  "apartments",
+  "customers",
+  "sales",
+  "installments",
+  "documents",
+  "crm",
+  "employees",
+  "payroll",
+  "accounts",
+  "projects",
+  "inventory",
+  "material-requests",
+  "purchase-requests",
+  "asset-requests",
+  "rentals",
+  "rental-payments",
+] as const;
+
+export function generateStaticParams() {
+  return REPORT_SLUGS.map((slug) => ({ slug }));
+}
+
+export const dynamicParams = false;
+
 type Props = {
   params: Promise<{ slug: string }>;
 };

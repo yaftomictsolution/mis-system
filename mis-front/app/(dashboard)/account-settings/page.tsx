@@ -16,6 +16,7 @@ import {
 import { clearOfflineCredentials, fetchMe } from "@/store/auth/authSlice";
 import type { AppDispatch, RootState } from "@/store/store";
 import { useTheme } from "../../context/ThemeContext";
+import { useLanguage } from "../../context/LanguageContext";
 
 type TabId = "profile" | "system" | "notifications" | "security" | "data";
 
@@ -57,11 +58,13 @@ function ToggleRow({
   onChange: (next: boolean) => void;
   description?: string;
 }) {
+  const { tr } = useLanguage();
+
   return (
     <div className="flex items-center justify-between gap-4 py-3 border-b border-slate-100 dark:border-[#1a1a2e] last:border-b-0">
       <div>
-        <div className="font-medium text-slate-900 dark:text-white">{label}</div>
-        {description ? <p className="text-sm text-slate-500 dark:text-slate-400">{description}</p> : null}
+        <div className="font-medium text-slate-900 dark:text-white">{tr(label)}</div>
+        {description ? <p className="text-sm text-slate-500 dark:text-slate-400">{tr(description)}</p> : null}
       </div>
       <label className="relative inline-flex items-center cursor-pointer">
         <input
@@ -82,14 +85,14 @@ function ToggleRow({
               checked ? "opacity-100" : "opacity-0"
             }`}
           >
-            ON
+            {tr("ON")}
           </span>
           <span
             className={`absolute right-2 top-1/2 -translate-y-1/2 text-[9px] font-bold uppercase tracking-wide text-white transition-opacity ${
               checked ? "opacity-0" : "opacity-100"
             }`}
           >
-            OFF
+            {tr("OFF")}
           </span>
           <span
             className={`absolute top-[2px] h-5 w-5 rounded-full bg-white shadow-sm transition-all ${
@@ -106,6 +109,7 @@ export default function AccountSettingsPage() {
   const dispatch = useDispatch<AppDispatch>();
   const user = useSelector((state: RootState) => state.auth.user);
   const { theme, toggleTheme } = useTheme();
+  const { language, setLanguage, tr } = useLanguage();
 
   const [activeTab, setActiveTab] = useState<TabId>("profile");
   const [refreshing, setRefreshing] = useState(false);
@@ -157,12 +161,20 @@ export default function AccountSettingsPage() {
         setSystemPreferences({
           ...defaultSystemPreferences,
           ...(JSON.parse(raw) as Partial<SystemPreferences>),
+          language: language === "dari" ? "Dari" : "English",
         });
+        return;
       }
     } catch {
-      setSystemPreferences(defaultSystemPreferences);
+      // Ignore and fall back to the current app language.
     }
-  }, []);
+
+    setSystemPreferences((prev) => ({
+      ...defaultSystemPreferences,
+      ...prev,
+      language: language === "dari" ? "Dari" : "English",
+    }));
+  }, [language]);
 
   useEffect(() => {
     localStorage.setItem(SYSTEM_PREFS_KEY, JSON.stringify(systemPreferences));
@@ -173,9 +185,9 @@ export default function AccountSettingsPage() {
     try {
       const result = await dispatch(fetchMe());
       if (fetchMe.fulfilled.match(result)) {
-        notifySuccess("Account data refreshed.");
+        notifySuccess(tr("Account data refreshed."));
       } else {
-        notifyError(result.payload ?? "Failed to refresh account.");
+        notifyError(tr(String(result.payload ?? "Failed to refresh account.")));
       }
     } finally {
       setRefreshing(false);
@@ -184,13 +196,13 @@ export default function AccountSettingsPage() {
 
   const clearOffline = () => {
     dispatch(clearOfflineCredentials());
-    notifySuccess("Offline credentials cleared from this browser.");
+    notifySuccess(tr("Offline credentials cleared from this browser."));
   };
 
   const saveProfile = async () => {
     const normalizedName = fullName.trim();
     if (!normalizedName) {
-      notifyError("Full name is required.");
+      notifyError(tr("Full name is required."));
       return;
     }
 
@@ -202,7 +214,7 @@ export default function AccountSettingsPage() {
         phone: phone.trim() || null,
       });
       await dispatch(fetchMe());
-      notifySuccess("Profile updated successfully.");
+      notifySuccess(tr("Profile updated successfully."));
     } catch (error: unknown) {
       const message =
         (error as { response?: { data?: { message?: string; errors?: Record<string, string[]> } } }).response?.data
@@ -211,7 +223,7 @@ export default function AccountSettingsPage() {
           (error as { response?: { data?: { errors?: Record<string, string[]> } } }).response?.data?.errors ?? {},
         )[0]?.[0] ||
         "Failed to update profile.";
-      notifyError(String(message));
+      notifyError(tr(String(message)));
     } finally {
       setSavingProfile(false);
     }
@@ -219,15 +231,15 @@ export default function AccountSettingsPage() {
 
   const savePassword = async () => {
     if (!currentPassword) {
-      notifyError("Current password is required.");
+      notifyError(tr("Current password is required."));
       return;
     }
     if (!newPassword || newPassword.length < 8) {
-      notifyError("New password must be at least 8 characters.");
+      notifyError(tr("New password must be at least 8 characters."));
       return;
     }
     if (newPassword !== newPasswordConfirmation) {
-      notifyError("New password confirmation does not match.");
+      notifyError(tr("New password confirmation does not match."));
       return;
     }
 
@@ -241,7 +253,7 @@ export default function AccountSettingsPage() {
       setCurrentPassword("");
       setNewPassword("");
       setNewPasswordConfirmation("");
-      notifySuccess("Password updated successfully.");
+      notifySuccess(tr("Password updated successfully."));
     } catch (error: unknown) {
       const message =
         (error as { response?: { data?: { message?: string; errors?: Record<string, string[]> } } }).response?.data
@@ -250,7 +262,7 @@ export default function AccountSettingsPage() {
           (error as { response?: { data?: { errors?: Record<string, string[]> } } }).response?.data?.errors ?? {},
         )[0]?.[0] ||
         "Failed to update password.";
-      notifyError(String(message));
+      notifyError(tr(String(message)));
     } finally {
       setSavingPassword(false);
     }
@@ -266,7 +278,7 @@ export default function AccountSettingsPage() {
     setNotificationPreferences(updated);
 
     if (key === "pushNotifications") {
-      notifySuccess(next ? "In-app notifications enabled." : "In-app notifications disabled.");
+      notifySuccess(next ? tr("In-app notifications enabled.") : tr("In-app notifications disabled."));
     }
   };
 
@@ -285,7 +297,7 @@ export default function AccountSettingsPage() {
                 <div className="min-w-0">
                   <div className="truncate font-semibold text-slate-900 dark:text-white">{displayName}</div>
                   <div className="truncate text-xs uppercase tracking-[0.2em] text-slate-500 dark:text-slate-400">
-                    {displayRole}
+                    {tr(displayRole)}
                   </div>
                 </div>
               </div>
@@ -307,7 +319,7 @@ export default function AccountSettingsPage() {
                     }`}
                   >
                     <Icon size={18} />
-                    {tab.label}
+                    {tr(tab.label)}
                   </button>
                 );
               })}
@@ -320,9 +332,9 @@ export default function AccountSettingsPage() {
             {activeTab === "profile" ? (
               <div className="space-y-8">
                 <div className="border-b border-slate-200 pb-4 dark:border-[#2a2a3e]">
-                  <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Profile Information</h3>
+                  <h3 className="text-lg font-semibold text-slate-900 dark:text-white">{tr("Profile Information")}</h3>
                   <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                    Update the account identity shown across the dashboard.
+                    {tr("Update the account identity shown across the dashboard.")}
                   </p>
                 </div>
 
@@ -333,7 +345,7 @@ export default function AccountSettingsPage() {
                     </div>
                     <div>
                       <div className="text-base font-semibold text-slate-900 dark:text-white">{displayName}</div>
-                      <div className="text-sm text-slate-500 dark:text-slate-400">{email || "No email set"}</div>
+                      <div className="text-sm text-slate-500 dark:text-slate-400">{email || tr("No email set")}</div>
                     </div>
                   </div>
 
@@ -346,13 +358,13 @@ export default function AccountSettingsPage() {
                     className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-100 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-200 disabled:cursor-not-allowed disabled:opacity-60 dark:bg-[#1a1a2e] dark:text-slate-300 dark:hover:bg-[#2a2a3e]"
                   >
                     <RefreshCw size={16} className={refreshing ? "animate-spin" : ""} />
-                    {refreshing ? "Refreshing..." : "Refresh Profile"}
+                    {refreshing ? tr("Refreshing...") : tr("Refresh Profile")}
                   </button>
                 </div>
 
                 <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
                   <div className="space-y-2">
-                    <label className="text-sm font-medium text-slate-700 dark:text-slate-300">Full Name</label>
+                    <label className="text-sm font-medium text-slate-700 dark:text-slate-300">{tr("Full Name")}</label>
                     <input
                       type="text"
                       value={fullName}
@@ -361,7 +373,7 @@ export default function AccountSettingsPage() {
                     />
                   </div>
                   <div className="space-y-2">
-                    <label className="text-sm font-medium text-slate-700 dark:text-slate-300">Email</label>
+                    <label className="text-sm font-medium text-slate-700 dark:text-slate-300">{tr("Email")}</label>
                     <input
                       type="email"
                       value={email}
@@ -370,7 +382,7 @@ export default function AccountSettingsPage() {
                     />
                   </div>
                   <div className="space-y-2">
-                    <label className="text-sm font-medium text-slate-700 dark:text-slate-300">Phone</label>
+                    <label className="text-sm font-medium text-slate-700 dark:text-slate-300">{tr("Phone")}</label>
                     <input
                       type="text"
                       value={phone}
@@ -379,10 +391,10 @@ export default function AccountSettingsPage() {
                     />
                   </div>
                   <div className="space-y-2">
-                    <label className="text-sm font-medium text-slate-700 dark:text-slate-300">Role</label>
+                    <label className="text-sm font-medium text-slate-700 dark:text-slate-300">{tr("Role")}</label>
                     <input
                       type="text"
-                      value={displayRole}
+                      value={tr(displayRole)}
                       disabled
                       className="w-full cursor-not-allowed rounded-lg border border-slate-200 bg-slate-100 px-4 py-2 text-slate-500 dark:border-[#2a2a3e] dark:bg-[#1a1a2e] dark:text-slate-400"
                     />
@@ -398,7 +410,7 @@ export default function AccountSettingsPage() {
                     disabled={savingProfile}
                     className="rounded-lg bg-blue-600 px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
                   >
-                    {savingProfile ? "Saving..." : "Save Profile"}
+                    {savingProfile ? tr("Saving...") : tr("Save Profile")}
                   </button>
                 </div>
               </div>
@@ -407,18 +419,18 @@ export default function AccountSettingsPage() {
             {activeTab === "system" ? (
               <div className="space-y-8">
                 <div className="border-b border-slate-200 pb-4 dark:border-[#2a2a3e]">
-                  <h3 className="text-lg font-semibold text-slate-900 dark:text-white">System Preferences</h3>
+                  <h3 className="text-lg font-semibold text-slate-900 dark:text-white">{tr("System Preferences")}</h3>
                   <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                    Manage appearance, local preferences, and offline browser controls.
+                    {tr("Manage appearance, local preferences, and offline browser controls.")}
                   </p>
                 </div>
 
                 <div className="rounded-xl border border-slate-200 p-5 dark:border-[#2a2a3e]">
                   <div className="flex flex-col gap-4 md:flex-row md:items-center md:justify-between">
                     <div>
-                      <h4 className="font-medium text-slate-900 dark:text-white">Appearance</h4>
+                      <h4 className="font-medium text-slate-900 dark:text-white">{tr("Appearance")}</h4>
                       <p className="text-sm text-slate-500 dark:text-slate-400">
-                        Toggle between light and dark themes.
+                        {tr("Toggle between light and dark themes.")}
                       </p>
                     </div>
                     <button
@@ -427,33 +439,36 @@ export default function AccountSettingsPage() {
                       className="inline-flex items-center justify-center gap-2 rounded-lg bg-slate-100 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-200 dark:bg-[#1a1a2e] dark:text-slate-300 dark:hover:bg-[#2a2a3e]"
                     >
                       {theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}
-                      {theme === "dark" ? "Light Mode" : "Dark Mode"}
+                      {theme === "dark" ? tr("Light Mode") : tr("Dark Mode")}
                     </button>
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
                   <div className="space-y-2">
-                    <label className="text-sm font-medium text-slate-700 dark:text-slate-300">Language</label>
+                    <label className="text-sm font-medium text-slate-700 dark:text-slate-300">{tr("Language")}</label>
                     <select
                       value={systemPreferences.language}
-                      onChange={(event) => updateSystemPreference("language", event.target.value)}
+                      onChange={(event) => {
+                        const nextValue = event.target.value === "Dari" ? "Dari" : "English";
+                        updateSystemPreference("language", nextValue);
+                        setLanguage(nextValue === "Dari" ? "dari" : "en");
+                      }}
                       className="w-full rounded-lg border border-slate-200 bg-slate-50 px-4 py-2 text-slate-900 outline-none transition focus:border-blue-300 focus:ring-2 focus:ring-blue-500/20 dark:border-[#2a2a3e] dark:bg-[#0a0a0f] dark:text-white"
                     >
-                      <option>English</option>
-                      <option>Dari</option>
-                      <option>Pashto</option>
+                      <option value="English">{tr("English")}</option>
+                      <option value="Dari">{tr("Dari")}</option>
                     </select>
                   </div>
                   <div className="space-y-2">
-                    <label className="text-sm font-medium text-slate-700 dark:text-slate-300">Timezone</label>
+                    <label className="text-sm font-medium text-slate-700 dark:text-slate-300">{tr("Timezone")}</label>
                     <select
                       value={systemPreferences.timezone}
                       onChange={(event) => updateSystemPreference("timezone", event.target.value)}
                       className="w-full rounded-lg border border-slate-200 bg-slate-50 px-4 py-2 text-slate-900 outline-none transition focus:border-blue-300 focus:ring-2 focus:ring-blue-500/20 dark:border-[#2a2a3e] dark:bg-[#0a0a0f] dark:text-white"
                     >
-                      <option>Kabul (GMT+4:30)</option>
-                      <option>Dubai (GMT+4:00)</option>
+                      <option value="Kabul (GMT+4:30)">{tr("Kabul (GMT+4:30)")}</option>
+                      <option value="Dubai (GMT+4:00)">{tr("Dubai (GMT+4:00)")}</option>
                     </select>
                   </div>
                 </div>
@@ -468,10 +483,10 @@ export default function AccountSettingsPage() {
                     className="rounded-xl border border-slate-200 px-4 py-4 text-left transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-60 dark:border-[#2a2a3e] dark:hover:bg-[#1a1a2e]"
                   >
                     <div className="font-medium text-slate-900 dark:text-white">
-                      {refreshing ? "Refreshing profile..." : "Refresh My Profile"}
+                      {refreshing ? tr("Refreshing profile...") : tr("Refresh My Profile")}
                     </div>
                     <div className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                      Reload the latest account data from the server.
+                      {tr("Reload the latest account data from the server.")}
                     </div>
                   </button>
 
@@ -480,9 +495,9 @@ export default function AccountSettingsPage() {
                     onClick={clearOffline}
                     className="rounded-xl border border-amber-300 bg-amber-50 px-4 py-4 text-left transition-colors hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/10 dark:hover:bg-amber-500/15"
                   >
-                    <div className="font-medium text-amber-800 dark:text-amber-300">Clear Offline Credentials</div>
+                    <div className="font-medium text-amber-800 dark:text-amber-300">{tr("Clear Offline Credentials")}</div>
                     <div className="mt-1 text-sm text-amber-700 dark:text-amber-200/80">
-                      Remove cached login credentials from this browser.
+                      {tr("Remove cached login credentials from this browser.")}
                     </div>
                   </button>
                 </div>
@@ -494,9 +509,9 @@ export default function AccountSettingsPage() {
             {activeTab === "notifications" ? (
               <div className="space-y-6">
                 <div className="border-b border-slate-200 pb-4 dark:border-[#2a2a3e]">
-                  <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Notification Settings</h3>
+                  <h3 className="text-lg font-semibold text-slate-900 dark:text-white">{tr("Notification Settings")}</h3>
                   <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                    Manage notification channels and dashboard alerts.
+                    {tr("Manage notification channels and dashboard alerts.")}
                   </p>
                 </div>
 
@@ -525,8 +540,9 @@ export default function AccountSettingsPage() {
                   </div>
 
                   <div className="rounded-xl border border-slate-200 px-4 py-4 text-sm text-slate-600 dark:border-[#2a2a3e] dark:text-slate-300">
-                    The `Push Notifications` toggle controls the top-right dashboard notification bell immediately.
-                    The other toggles are stored dynamically in this browser and are ready to connect to backend delivery rules later.
+                    {tr("The Push Notifications toggle controls the top-right dashboard notification bell immediately.")}
+                    {" "}
+                    {tr("The other toggles are stored dynamically in this browser and are ready to connect to backend delivery rules later.")}
                   </div>
                 </div>
               </div>
@@ -535,9 +551,9 @@ export default function AccountSettingsPage() {
             {activeTab === "security" ? (
               <div className="space-y-8">
                 <div className="border-b border-slate-200 pb-4 dark:border-[#2a2a3e]">
-                  <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Security Settings</h3>
+                  <h3 className="text-lg font-semibold text-slate-900 dark:text-white">{tr("Security Settings")}</h3>
                   <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                    Update your password and local security preferences.
+                    {tr("Update your password and local security preferences.")}
                   </p>
                 </div>
 
@@ -545,9 +561,9 @@ export default function AccountSettingsPage() {
                   <div className="rounded-xl border border-slate-200 p-5 dark:border-[#2a2a3e]">
                     <div className="mb-5 flex items-start justify-between gap-4">
                       <div>
-                        <h4 className="font-medium text-slate-900 dark:text-white">Change Password</h4>
+                        <h4 className="font-medium text-slate-900 dark:text-white">{tr("Change Password")}</h4>
                         <p className="text-sm text-slate-500 dark:text-slate-400">
-                          Update your account password using your current credentials.
+                          {tr("Update your account password using your current credentials.")}
                         </p>
                       </div>
                       <Shield className="h-5 w-5 text-slate-400" />
@@ -555,7 +571,7 @@ export default function AccountSettingsPage() {
 
                     <div className="grid grid-cols-1 gap-6 md:grid-cols-2">
                       <div className="space-y-2">
-                        <label className="text-sm font-medium text-slate-700 dark:text-slate-300">Current Password</label>
+                        <label className="text-sm font-medium text-slate-700 dark:text-slate-300">{tr("Current Password")}</label>
                         <input
                           type="password"
                           value={currentPassword}
@@ -564,7 +580,7 @@ export default function AccountSettingsPage() {
                         />
                       </div>
                       <div className="space-y-2">
-                        <label className="text-sm font-medium text-slate-700 dark:text-slate-300">New Password</label>
+                        <label className="text-sm font-medium text-slate-700 dark:text-slate-300">{tr("New Password")}</label>
                         <input
                           type="password"
                           value={newPassword}
@@ -573,7 +589,7 @@ export default function AccountSettingsPage() {
                         />
                       </div>
                       <div className="space-y-2 md:col-span-2">
-                        <label className="text-sm font-medium text-slate-700 dark:text-slate-300">Confirm New Password</label>
+                        <label className="text-sm font-medium text-slate-700 dark:text-slate-300">{tr("Confirm New Password")}</label>
                         <input
                           type="password"
                           value={newPasswordConfirmation}
@@ -592,7 +608,7 @@ export default function AccountSettingsPage() {
                         disabled={savingPassword}
                         className="rounded-lg bg-emerald-600 px-5 py-2.5 text-sm font-medium text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60"
                       >
-                        {savingPassword ? "Updating..." : "Update Password"}
+                        {savingPassword ? tr("Updating...") : tr("Update Password")}
                       </button>
                     </div>
                   </div>

@@ -9,6 +9,7 @@ use App\Models\Material;
 use App\Models\MaterialRequest;
 use App\Models\MaterialRequestItem;
 use App\Models\StockMovement;
+use App\Services\InventoryRequestApprovalAlertService;
 use App\Services\MaterialStockService;
 use App\Support\PermanentDeleteDependencyInspector;
 use Illuminate\Http\JsonResponse;
@@ -21,7 +22,8 @@ class MaterialRequestController extends Controller
     private const OFFLINE_WINDOW_MONTHS = 6;
 
     public function __construct(
-        private readonly MaterialStockService $materialStocks
+        private readonly MaterialStockService $materialStocks,
+        private readonly InventoryRequestApprovalAlertService $approvalAlerts
     ) {
     }
 
@@ -151,15 +153,20 @@ class MaterialRequestController extends Controller
         $materialRequest->save();
 
         $this->syncItems($materialRequest, $data['items']);
+        $fresh = $materialRequest->fresh([
+            'warehouse',
+            'requestedByEmployee',
+            'approvedByUser',
+            'issuedByUser',
+            'items.material',
+        ]);
+
+        if ($created) {
+            $this->approvalAlerts->notifyForMaterialRequest($fresh);
+        }
 
         return response()->json([
-            'data' => $this->payload($materialRequest->fresh([
-                'warehouse',
-                'requestedByEmployee',
-                'approvedByUser',
-                'issuedByUser',
-                'items.material',
-            ])),
+            'data' => $this->payload($fresh),
         ], $created ? 201 : 200);
     }
 
@@ -236,6 +243,10 @@ class MaterialRequestController extends Controller
 
     public function approve(Request $request, string $uuid): JsonResponse
     {
+        if (! $this->isAdmin($request->user())) {
+            return response()->json(['message' => 'Only Admin can approve material requests.'], 403);
+        }
+
         $materialRequest = MaterialRequest::query()->with('items')->where('uuid', $uuid)->firstOrFail();
         if ($materialRequest->status !== 'pending') {
             return response()->json(['message' => 'Only pending material requests can be approved.'], 409);
@@ -274,6 +285,10 @@ class MaterialRequestController extends Controller
 
     public function reject(Request $request, string $uuid): JsonResponse
     {
+        if (! $this->isAdmin($request->user())) {
+            return response()->json(['message' => 'Only Admin can reject material requests.'], 403);
+        }
+
         $materialRequest = MaterialRequest::query()->where('uuid', $uuid)->firstOrFail();
         if ($materialRequest->status !== 'pending') {
             return response()->json(['message' => 'Only pending material requests can be rejected.'], 409);
@@ -297,6 +312,10 @@ class MaterialRequestController extends Controller
 
     public function issue(IssueMaterialWorkflowRequest $request, string $uuid): JsonResponse
     {
+        if (! $this->canIssueMaterial($request->user())) {
+            return response()->json(['message' => 'Only Warehouse Manager or Storekeeper can issue approved material requests.'], 403);
+        }
+
         $materialRequest = MaterialRequest::query()->with('items.material')->where('uuid', $uuid)->firstOrFail();
         if (! in_array($materialRequest->status, ['approved', 'partial_issued'], true)) {
             return response()->json(['message' => 'Only approved material requests can be issued.'], 409);
@@ -461,6 +480,22 @@ class MaterialRequestController extends Controller
     private function isEditable(?string $status): bool
     {
         return in_array((string) $status, ['', 'pending'], true);
+    }
+
+    private function isAdmin(mixed $user): bool
+    {
+        return $user && method_exists($user, 'hasRole') && $user->hasRole('Admin');
+    }
+
+    private function canIssueMaterial(mixed $user): bool
+    {
+        if (! $user || ! method_exists($user, 'hasRole')) {
+            return false;
+        }
+
+        return $user->hasRole('Storekeeper')
+            || $user->hasRole('Warehouse Manager')
+            || $user->hasRole('WarehouseManager');
     }
 
     private function nextRequestNo(): string

@@ -15,6 +15,7 @@ import {
   type SalePossessionLogRow,
 } from "@/modules/apartment-sales/apartment-sale-history.repo";
 import { installmentsPullToLocal } from "@/modules/installments/installments.repo";
+import { useLanguage } from "../../../../context/LanguageContext";
 
 const money = (value: number): string =>
   new Intl.NumberFormat("en-US", {
@@ -45,6 +46,7 @@ const actionColor = (action: string): "blue" | "emerald" | "amber" | "red" | "pu
 };
 
 export default function ApartmentSaleHistoryPage() {
+  const { tr } = useLanguage();
   const params = useParams<{ uuid?: string | string[] }>();
   const saleUuid = useMemo(() => {
     const raw = params?.uuid;
@@ -82,15 +84,15 @@ export default function ApartmentSaleHistoryPage() {
     } catch (error: unknown) {
       setPayments([]);
       setLogs([]);
-      setHistoryError(error instanceof Error ? error.message : "Failed to load sale history.");
+      setHistoryError(error instanceof Error ? tr(error.message) : tr("Failed to load sale history."));
     } finally {
       setHistoryLoading(false);
     }
-  }, [saleUuid]);
+  }, [saleUuid, tr]);
 
   const refresh = useCallback(async () => {
     if (!saleUuid) {
-      setLoadError("Sale uuid is missing.");
+      setLoadError(tr("Sale uuid is missing."));
       setLoading(false);
       return;
     }
@@ -104,7 +106,7 @@ export default function ApartmentSaleHistoryPage() {
 
       const row = await loadSaleLocal();
       if (!row) {
-        setLoadError("Sale not found.");
+        setLoadError(tr("Sale not found."));
         return;
       }
 
@@ -112,7 +114,7 @@ export default function ApartmentSaleHistoryPage() {
     } finally {
       setLoading(false);
     }
-  }, [loadHistory, loadSaleLocal, saleUuid]);
+  }, [loadHistory, loadSaleLocal, saleUuid, tr]);
 
   useEffect(() => {
     void refresh();
@@ -148,51 +150,51 @@ export default function ApartmentSaleHistoryPage() {
       <div className="mx-auto max-w-[1600px] p-6 lg:p-8">
         <PageHeader
           title="Sale History"
-          subtitle={sale ? `Audit trail for ${sale.sale_id || sale.uuid}` : "Installment payments and possession logs"}
+          subtitle={sale ? `${tr("Audit trail for")} ${sale.sale_id || sale.uuid}` : "Installment payments and possession logs"}
         >
           <div className="flex items-center gap-2">
             <Link
-              href={sale ? `/apartment-sales/${sale.uuid}/financial` : "/apartment-sales"}
+              href={sale ? `/apartment-sale-financial?uuid=${encodeURIComponent(sale.uuid)}` : "/apartment-sales"}
               className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100"
             >
-              Financial
+              {tr("Financial")}
             </Link>
             <Link
               href="/apartment-sales"
               className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100"
             >
-              Back To Sales
+              {tr("Back To Sales")}
             </Link>
           </div>
         </PageHeader>
 
         {loading ? (
           <div className="rounded-xl border border-slate-200 bg-white p-6 text-sm text-slate-500 dark:border-[#2a2a3e] dark:bg-[#12121a]">
-            Loading history page...
+            {tr("Loading history page...")}
           </div>
         ) : loadError || !sale ? (
           <div className="rounded-xl border border-red-200 bg-white p-6 text-sm text-red-600 dark:border-red-500/30 dark:bg-[#12121a]">
-            {loadError ?? "Sale not found."}
+            {loadError ?? tr("Sale not found.")}
           </div>
         ) : (
           <>
             <div className="mb-6 grid grid-cols-1 gap-4 md:grid-cols-4">
               <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-[#2a2a3e] dark:bg-[#12121a]">
-                <div className="text-xs text-slate-500">Sale</div>
+                <div className="text-xs text-slate-500">{tr("Sale")}</div>
                 <div className="mt-1 text-base font-semibold text-slate-900 dark:text-white">{sale.sale_id || sale.uuid}</div>
               </div>
               <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-[#2a2a3e] dark:bg-[#12121a]">
-                <div className="text-xs text-slate-500">Recorded Payments</div>
+                <div className="text-xs text-slate-500">{tr("Recorded Payments")}</div>
                 <div className="mt-1 text-base font-semibold text-slate-900 dark:text-white">{payments.length}</div>
               </div>
               <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-[#2a2a3e] dark:bg-[#12121a]">
-                <div className="text-xs text-slate-500">Total Paid (Audit)</div>
+                <div className="text-xs text-slate-500">{tr("Total Paid (Audit)")}</div>
                 <div className="mt-1 text-base font-semibold text-slate-900 dark:text-white">{money(totalPaid)}</div>
               </div>
               <div className="rounded-xl border border-slate-200 bg-white p-4 dark:border-[#2a2a3e] dark:bg-[#12121a]">
-                <div className="text-xs text-slate-500">Possession Events</div>
+                <div className="text-xs text-slate-500">{tr("Possession Events")}</div>
                 <div className="mt-1 text-base font-semibold text-slate-900 dark:text-white">
-                  {`${handoverCount} handover / ${keyReturnCount} return`}
+                  {`${handoverCount} ${tr("handover")} / ${keyReturnCount} ${tr("return")}`}
                 </div>
               </div>
             </div>
@@ -205,27 +207,27 @@ export default function ApartmentSaleHistoryPage() {
 
             <div className="mb-6 rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
               <div className="mb-3 flex items-center justify-between">
-                <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Installment Payment Audit</h2>
-                {historyLoading && <span className="text-xs text-slate-500">Refreshing...</span>}
+                <h2 className="text-lg font-semibold text-slate-900 dark:text-white">{tr("Installment Payment Audit")}</h2>
+                {historyLoading && <span className="text-xs text-slate-500">{tr("Refreshing...")}</span>}
               </div>
               <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-[#2a2a3e]">
                 <table className="min-w-full text-sm">
                   <thead className="bg-slate-50 text-left text-slate-600 dark:bg-[#0f111a] dark:text-slate-300">
                     <tr>
-                      <th className="px-3 py-2">Installment #</th>
-                      <th className="px-3 py-2">Amount</th>
-                      <th className="px-3 py-2">Payment Date</th>
-                      <th className="px-3 py-2">Method</th>
-                      <th className="px-3 py-2">Received By</th>
-                      <th className="px-3 py-2">Reference</th>
-                      <th className="px-3 py-2">Notes</th>
+                      <th className="px-3 py-2">{tr("Installment #")}</th>
+                      <th className="px-3 py-2">{tr("Amount")}</th>
+                      <th className="px-3 py-2">{tr("Payment Date")}</th>
+                      <th className="px-3 py-2">{tr("Method")}</th>
+                      <th className="px-3 py-2">{tr("Received By")}</th>
+                      <th className="px-3 py-2">{tr("Reference")}</th>
+                      <th className="px-3 py-2">{tr("Notes")}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {payments.length === 0 ? (
                       <tr>
                         <td className="px-3 py-3 text-slate-500" colSpan={7}>
-                          No payment audit rows found for this sale.
+                          {tr("No payment audit rows found for this sale.")}
                         </td>
                       </tr>
                     ) : (
@@ -234,7 +236,7 @@ export default function ApartmentSaleHistoryPage() {
                           <td className="px-3 py-2 font-medium text-slate-900 dark:text-white">{row.installment_no || "-"}</td>
                           <td className="px-3 py-2 text-slate-600 dark:text-slate-300">{money(row.amount)}</td>
                           <td className="px-3 py-2 text-slate-600 dark:text-slate-300">{toDateTime(row.payment_date)}</td>
-                          <td className="px-3 py-2 text-slate-600 dark:text-slate-300">{row.payment_method || "-"}</td>
+                          <td className="px-3 py-2 text-slate-600 dark:text-slate-300">{tr(row.payment_method || "-")}</td>
                           <td className="px-3 py-2 text-slate-600 dark:text-slate-300">{row.received_by_name || row.received_by || "-"}</td>
                           <td className="px-3 py-2 text-slate-600 dark:text-slate-300">{row.reference_no || "-"}</td>
                           <td className="px-3 py-2 text-slate-600 dark:text-slate-300">{row.notes || "-"}</td>
@@ -248,24 +250,24 @@ export default function ApartmentSaleHistoryPage() {
 
             <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
               <div className="mb-3 flex items-center justify-between">
-                <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Possession Logs</h2>
-                {historyLoading && <span className="text-xs text-slate-500">Refreshing...</span>}
+                <h2 className="text-lg font-semibold text-slate-900 dark:text-white">{tr("Possession Logs")}</h2>
+                {historyLoading && <span className="text-xs text-slate-500">{tr("Refreshing...")}</span>}
               </div>
               <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-[#2a2a3e]">
                 <table className="min-w-full text-sm">
                   <thead className="bg-slate-50 text-left text-slate-600 dark:bg-[#0f111a] dark:text-slate-300">
                     <tr>
-                      <th className="px-3 py-2">Action</th>
-                      <th className="px-3 py-2">Date</th>
-                      <th className="px-3 py-2">User</th>
-                      <th className="px-3 py-2">Note</th>
+                      <th className="px-3 py-2">{tr("Action")}</th>
+                      <th className="px-3 py-2">{tr("Date")}</th>
+                      <th className="px-3 py-2">{tr("User")}</th>
+                      <th className="px-3 py-2">{tr("Note")}</th>
                     </tr>
                   </thead>
                   <tbody>
                     {logs.length === 0 ? (
                       <tr>
                         <td className="px-3 py-3 text-slate-500" colSpan={4}>
-                          No possession logs found for this sale.
+                          {tr("No possession logs found for this sale.")}
                         </td>
                       </tr>
                     ) : (

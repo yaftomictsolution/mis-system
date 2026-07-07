@@ -2,6 +2,7 @@
 
 import { Download, Eye } from "lucide-react";
 import { DataTable, type Column } from "@/components/ui/DataTable";
+import { useLanguage } from "../../../app/context/LanguageContext";
 import {
   getDocumentPreviewKind,
   type SystemDocumentRow,
@@ -11,7 +12,7 @@ type Props = {
   rows: SystemDocumentRow[];
   loading: boolean;
   onPreview: (row: SystemDocumentRow) => void;
-  onDelete: (row: SystemDocumentRow) => void;
+  onDelete?: (row: SystemDocumentRow) => void;
 };
 
 function downloadLocalBlob(blob: Blob, fileName: string): void {
@@ -30,6 +31,7 @@ function toDateTimeLabel(value?: string | null): string {
 }
 
 export function DocumentsTable({ rows, loading, onPreview, onDelete }: Props) {
+  const { tr } = useLanguage();
   const columns: Column<SystemDocumentRow>[] = [
     { key: "module_label", label: "Module" },
     { key: "document_type_label", label: "Type" },
@@ -53,7 +55,7 @@ export function DocumentsTable({ rows, loading, onPreview, onDelete }: Props) {
             className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 dark:border-[#2a2a3e] dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
           >
             <Eye size={14} />
-            {previewKind === "none" ? "Details" : "Preview"}
+            {tr(previewKind === "none" ? "Details" : "Preview")}
           </button>
         );
       },
@@ -69,7 +71,7 @@ export function DocumentsTable({ rows, loading, onPreview, onDelete }: Props) {
             className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 dark:border-[#2a2a3e] dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
           >
             <Download size={14} />
-            Download
+            {tr("Download")}
           </button>
         ) : (
           <a
@@ -80,7 +82,7 @@ export function DocumentsTable({ rows, loading, onPreview, onDelete }: Props) {
             className="inline-flex items-center gap-2 rounded-lg border border-slate-300 px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50 dark:border-[#2a2a3e] dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
           >
             <Download size={14} />
-            Download
+            {tr("Download")}
           </a>
         ),
     },

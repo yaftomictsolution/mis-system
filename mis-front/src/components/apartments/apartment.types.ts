@@ -4,6 +4,8 @@ export type FormMode = "create" | "edit" | null;
 
 
 export type ApartmentFormData = {
+  project_id: string;
+  township_id: string;
   apartment_code: string;
   usage_type: UsageType;
   block_number: string;
@@ -24,9 +26,12 @@ export type ApartmentFormData = {
   status: ApartmentStatus;
   qr_code: string;
   additional_info: string;
+  attachment_files: File[];
 };
 
 export const createEmptyApartmentForm = (): ApartmentFormData => ({
+  project_id: "",
+  township_id: "",
   apartment_code: "",
   usage_type: "residential",
   block_number: "",
@@ -47,4 +52,5 @@ export const createEmptyApartmentForm = (): ApartmentFormData => ({
   status: "available",
   qr_code: "",
   additional_info: "",
+  attachment_files: [],
 });

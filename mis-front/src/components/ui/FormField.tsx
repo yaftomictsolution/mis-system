@@ -1,5 +1,7 @@
 'use client'
 
+import { useLanguage } from "../../../app/context/LanguageContext";
+
 interface Option {
   value: string | number
   label: string
@@ -19,7 +21,7 @@ interface FormFieldProps {
 }
 
 const baseInputClasses =
-  'w-full px-4 py-2.5 rounded-lg bg-slate-50 dark:bg-[#0a0a0f] border border-slate-200 dark:border-[#2a2a3e] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/50 focus:border-blue-500 transition-all placeholder:text-slate-400 dark:placeholder:text-slate-600'
+  'theme-input w-full px-4 py-2.5 rounded-xl bg-slate-50 dark:bg-[#0a0a0f] border border-slate-200 dark:border-[#2a2a3e] text-slate-900 dark:text-white focus:outline-none focus:ring-2 focus:ring-blue-500/40 focus:border-blue-400 transition-all placeholder:text-slate-400 dark:placeholder:text-slate-600'
 
 export function FormField({
   label,
@@ -33,12 +35,16 @@ export function FormField({
   rows = 3,
   disabled = false,
 }: FormFieldProps) {
+  const { t, tr } = useLanguage()
   const inputClasses = `${baseInputClasses} ${disabled ? 'cursor-not-allowed opacity-60' : ''}`
+  const translatedLabel = tr(label)
+  const translatedPlaceholder = placeholder ? tr(placeholder) : undefined
+  const translatedError = error ? tr(error) : undefined
 
   return (
     <div className="space-y-1.5">
       <label className="block text-sm font-medium text-slate-700 dark:text-slate-300">
-        {label} {required && <span className="text-red-500">*</span>}
+        {translatedLabel} {required && <span className="text-red-500">*</span>}
       </label>
       {type === 'select' ? (
         <div className="relative">
@@ -49,11 +55,11 @@ export function FormField({
             disabled={disabled}
           >
             <option value="" disabled>
-              {placeholder || 'Select an option'}
+              {translatedPlaceholder || t("common.forms.selectOption", "Select an option")}
             </option>
             {options?.map((opt) => (
               <option key={opt.value} value={opt.value}>
-                {opt.label}
+                {tr(opt.label)}
               </option>
             ))}
           </select>
@@ -67,7 +73,7 @@ export function FormField({
         <textarea
           value={value}
           onChange={(e) => onChange(e.target.value)}
-          placeholder={placeholder}
+          placeholder={translatedPlaceholder}
           rows={rows}
           className={inputClasses}
           disabled={disabled}
@@ -77,12 +83,12 @@ export function FormField({
           type={type}
           value={value}
           onChange={(e) => onChange(type === 'number' ? Number(e.target.value) : e.target.value)}
-          placeholder={placeholder}
+          placeholder={translatedPlaceholder}
           className={inputClasses}
           disabled={disabled}
         />
       )}
-      {error && <p className="text-xs text-red-500 mt-1">{error}</p>}
+      {translatedError && <p className="text-xs text-red-500 mt-1">{translatedError}</p>}
     </div>
   )
 }

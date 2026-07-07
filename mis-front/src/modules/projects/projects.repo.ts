@@ -203,6 +203,7 @@ function sanitizeProject(input: unknown): ProjectRow {
     status: normalizeStatus(record.status),
     start_date: toNullableTs(record.start_date),
     end_date: toNullableTs(record.end_date),
+    township_count: Math.max(0, Number(record.township_count ?? 0) || 0),
     assigned_employee_ids: Array.isArray(record.assigned_employee_ids)
       ? record.assigned_employee_ids.map((value) => Number(value)).filter((value) => Number.isFinite(value) && value > 0)
       : [],
@@ -282,6 +283,7 @@ async function pullToLocal(config: PullConfig<ProjectRow>): Promise<{ pulled: nu
 
   const cachedSince = lsGet(config.cursorKey);
   const localCount = await config.table.count();
+  const bootstrap = localCount === 0;
   const since = localCount > 0 ? cachedSince : null;
   if (localCount === 0 && cachedSince) {
     lsRemove(config.cursorKey);
@@ -291,7 +293,8 @@ async function pullToLocal(config: PullConfig<ProjectRow>): Promise<{ pulled: nu
   let serverTime = nowIso();
 
   while (true) {
-    const params: Record<string, string | number> = { offline: 1, page, per_page: PULL_PAGE_SIZE };
+    const params: Record<string, string | number> = { page, per_page: PULL_PAGE_SIZE };
+    if (!bootstrap) params.offline = 1;
     if (since && page === 1) params.since = since;
 
     const response = await api.get(config.endpoint, { params });

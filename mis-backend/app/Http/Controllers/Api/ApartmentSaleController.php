@@ -4,6 +4,7 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreApartmentSaleRequest;
+use App\Models\Apartment;
 use App\Models\ApartmentSaleFinancial;
 use App\Models\ApartmentSalePossessionLog;
 use App\Models\ApartmentSale;
@@ -16,6 +17,7 @@ use App\Services\SaleApprovalAlertService;
 use App\Services\SaleApprovedAlertService;
 use App\Services\SaleCreatedFinanceAlertService;
 use App\Services\SaleWorkflowSalesOfficerAlertService;
+use App\Support\ApartmentSaleOwnershipResolver;
 use App\Support\ApartmentSaleCustomerAmounts;
 use App\Support\PermanentDeleteDependencyInspector;
 use Carbon\CarbonImmutable;
@@ -37,6 +39,7 @@ class ApartmentSaleController extends Controller
         private readonly SaleCreatedFinanceAlertService $saleCreatedAlerts,
         private readonly SaleWorkflowSalesOfficerAlertService $saleWorkflowAlerts,
         private readonly AccountLedgerService $accountLedgerService,
+        private readonly ApartmentSaleOwnershipResolver $ownershipResolver,
     )
     {
     }
@@ -45,6 +48,8 @@ class ApartmentSaleController extends Controller
     {
         $validated = $request->validate([
             'q' => ['nullable', 'string', 'max:255'],
+            'apartment_uuid' => ['nullable', 'uuid'],
+            'apartment_id' => ['nullable', 'integer', 'min:1'],
             'since' => ['nullable', 'date'],
             'offline' => ['nullable', 'boolean'],
             'page' => ['nullable', 'integer', 'min:1'],
@@ -62,6 +67,12 @@ class ApartmentSaleController extends Controller
                 'sale_id',
                 'apartment_id',
                 'customer_id',
+                'sale_kind',
+                'previous_sale_id',
+                'seller_customer_id',
+                'ownership_sequence',
+                'ownership_started_at',
+                'ownership_ended_at',
                 'user_id',
                 'sale_date',
                 'total_price',
@@ -93,11 +104,21 @@ class ApartmentSaleController extends Controller
             ])
             ->withSum('installments as installments_paid_total', 'paid_amount')
             ->with([
+                'apartment:id,uuid',
+                'customer:id,uuid,name',
+                'previousSale:id,uuid,sale_id,customer_id,ownership_sequence',
+                'sellerCustomer:id,uuid,name',
                 'financial:id,uuid,apartment_sale_id,accounts_status,municipality_share_15,delivered_to_municipality,remaining_municipality,company_share_85,delivered_to_company,rahnama_fee_1,customer_debt,discount_or_contractor_deduction,updated_at',
                 'termination:id,apartment_sale_id,reason,termination_charge,refund_amount,remaining_debt_after_termination,updated_at',
             ])
             ->withCount('installments as installments_count')
             ->orderByDesc('updated_at');
+
+        if (!empty($validated['apartment_id'])) {
+            $query->where('apartment_id', (int) $validated['apartment_id']);
+        } elseif (!empty($validated['apartment_uuid'])) {
+            $query->whereHas('apartment', fn ($builder) => $builder->where('uuid', $validated['apartment_uuid']));
+        }
 
         if ($includeDeleted) {
             $query->withTrashed();
@@ -163,6 +184,7 @@ class ApartmentSaleController extends Controller
     public function store(StoreApartmentSaleRequest $request): JsonResponse
     {
         $data = $this->normalizeSaleInput($request->validated());
+        $data = $this->ownershipResolver->prepareSalePayload($data);
         $data['status'] = 'pending';
         $data['approved_at'] = null;
         $actorId = (int) (optional($request->user())->id ?? 0);
@@ -217,6 +239,7 @@ class ApartmentSaleController extends Controller
         }
 
         $data = $this->normalizeSaleInput($request->validated());
+        $data = $this->ownershipResolver->prepareSalePayload($data, $sale);
         $actorId = (int) (optional($request->user())->id ?? 0);
         unset($data['uuid']);
 
@@ -378,18 +401,18 @@ class ApartmentSaleController extends Controller
         $financial = $this->financials->recalculateForSale($sale->fresh());
         $sale = $sale->fresh();
 
-        if (strtolower(trim((string) $sale->status)) !== 'completed') {
-            return response()->json([
-                'message' => 'Deed can be issued only after sale status is completed.',
-            ], 409);
-        }
-
         $installments = $sale->installments()->get();
         $hasUnpaidInstallment = ApartmentSaleCustomerAmounts::hasUnpaidInstallments($sale, $installments);
         if ($hasUnpaidInstallment) {
             return response()->json([
                 'message' => 'Deed cannot be issued until all installments are fully paid.',
             ], 409);
+        }
+
+        if (strtolower(trim((string) $sale->status)) !== 'completed') {
+            $sale->status = 'completed';
+            $sale->save();
+            $sale = $sale->fresh(['apartment', 'financial']);
         }
 
         if ((float) $financial->customer_debt > 0.0001) {
@@ -424,10 +447,7 @@ class ApartmentSaleController extends Controller
 
             $sale->save();
 
-            if ($sale->apartment) {
-                $sale->apartment->status = 'sold';
-                $sale->apartment->save();
-            }
+            $this->ownershipResolver->transferOwnershipToSale($sale);
 
             if ($currentHandoverStatus !== 'handed_over') {
                 $this->logPossessionAction(
@@ -690,7 +710,13 @@ class ApartmentSaleController extends Controller
         $sale = ApartmentSale::query()
             ->with(['installments', 'apartment'])
             ->where('uuid', $uuid)
-            ->firstOrFail();
+            ->first();
+
+        if (! $sale) {
+            return response()->json([
+                'message' => 'Apartment sale was not found. If this sale was created offline, sync it before approving key handover.',
+            ], 404);
+        }
 
         $saleStatus = strtolower(trim((string) $sale->status));
         if ($saleStatus === 'pending') {
@@ -946,6 +972,12 @@ class ApartmentSaleController extends Controller
             'sale_id' => isset($data['sale_id']) ? trim((string) $data['sale_id']) : null,
             'apartment_id' => (int) $data['apartment_id'],
             'customer_id' => (int) $data['customer_id'],
+            'sale_kind' => isset($data['sale_kind']) ? strtolower(trim((string) $data['sale_kind'])) : 'primary',
+            'previous_sale_id' => isset($data['previous_sale_id']) ? (int) $data['previous_sale_id'] : null,
+            'seller_customer_id' => isset($data['seller_customer_id']) ? (int) $data['seller_customer_id'] : null,
+            'ownership_sequence' => isset($data['ownership_sequence']) ? max(1, (int) $data['ownership_sequence']) : null,
+            'ownership_started_at' => $data['ownership_started_at'] ?? null,
+            'ownership_ended_at' => $data['ownership_ended_at'] ?? null,
             'sale_date' => $data['sale_date'],
             'total_price' => $totalPrice,
             'discount' => $discount,
@@ -975,6 +1007,12 @@ class ApartmentSaleController extends Controller
         $fillableData = [
             'apartment_id' => $data['apartment_id'],
             'customer_id' => $data['customer_id'],
+            'sale_kind' => $data['sale_kind'] ?? 'primary',
+            'previous_sale_id' => $data['previous_sale_id'] ?? null,
+            'seller_customer_id' => $data['seller_customer_id'] ?? null,
+            'ownership_sequence' => $data['ownership_sequence'] ?? null,
+            'ownership_started_at' => $data['ownership_started_at'] ?? null,
+            'ownership_ended_at' => $data['ownership_ended_at'] ?? null,
             'sale_date' => $data['sale_date'],
             'total_price' => $data['total_price'],
             'discount' => $data['discount'],
@@ -1294,6 +1332,12 @@ class ApartmentSaleController extends Controller
             'sale_id',
             'apartment_id',
             'customer_id',
+            'sale_kind',
+            'previous_sale_id',
+            'seller_customer_id',
+            'ownership_sequence',
+            'ownership_started_at',
+            'ownership_ended_at',
             'user_id',
             'sale_date',
             'total_price',
@@ -1324,7 +1368,7 @@ class ApartmentSaleController extends Controller
             'deleted_at',
         ]);
 
-        $sale->loadMissing(['financial', 'termination']);
+        $sale->loadMissing(['financial', 'termination', 'previousSale.customer', 'sellerCustomer']);
         $termination = null;
         if ($sale->relationLoaded('termination')) {
             $termination = $sale->termination;
@@ -1353,6 +1397,13 @@ class ApartmentSaleController extends Controller
                 'updated_at',
             ]);
         }
+
+        $payload['previous_sale_uuid'] = $sale->previousSale?->uuid;
+        $payload['previous_sale_sale_id'] = $sale->previousSale?->sale_id;
+        $payload['seller_customer_uuid'] = $sale->sellerCustomer?->uuid;
+        $payload['seller_customer_name'] = $sale->sellerCustomer?->name;
+        $payload['apartment_uuid'] = $sale->apartment?->uuid;
+        $payload['customer_uuid'] = $sale->customer?->uuid;
 
         return [...$payload, ...$terminationData, ...$this->resolveSaleMutationState($sale), 'financial' => $financial];
     }
@@ -1451,6 +1502,9 @@ class ApartmentSaleController extends Controller
 
         return
             $saleIdChanged ||
+            (string) ($sale->sale_kind ?? 'primary') !== (string) ($incoming['sale_kind'] ?? 'primary') ||
+            (int) ($sale->previous_sale_id ?? 0) !== (int) ($incoming['previous_sale_id'] ?? 0) ||
+            (int) ($sale->seller_customer_id ?? 0) !== (int) ($incoming['seller_customer_id'] ?? 0) ||
             (int) ($sale->apartment_id ?? 0) !== (int) ($incoming['apartment_id'] ?? 0) ||
             (int) ($sale->customer_id ?? 0) !== (int) ($incoming['customer_id'] ?? 0) ||
             $this->toDateString($sale->sale_date) !== $this->toDateString($incoming['sale_date'] ?? null) ||

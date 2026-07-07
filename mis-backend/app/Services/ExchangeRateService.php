@@ -26,6 +26,7 @@ class ExchangeRateService
             ->where('base_currency', self::BASE_CURRENCY)
             ->where('quote_currency', self::QUOTE_CURRENCY)
             ->where('is_active', true)
+            ->where('rate', '>', 1)
             ->latest('effective_date')
             ->latest('id')
             ->first();

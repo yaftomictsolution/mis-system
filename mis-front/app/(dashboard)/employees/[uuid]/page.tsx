@@ -4,17 +4,30 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
 import RequirePermission from "@/components/auth/RequirePermission";
+import { DocumentFileDropzone } from "@/components/documents/DocumentFileDropzone";
+import { DocumentPreviewModal } from "@/components/documents/DocumentPreviewModal";
+import { DocumentsTable } from "@/components/documents/DocumentsTable";
 import { Badge } from "@/components/ui/Badge";
 import { DataTable, type Column } from "@/components/ui/DataTable";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { db, type EmployeeRow, type EmployeeSalaryHistoryRow, type SalaryAdvanceRow, type SalaryPaymentRow } from "@/db/localDB";
+import { subscribeAppEvent } from "@/lib/appEvents";
 import { formatMoney, normalizeCurrency } from "@/lib/currency";
+import { notifyError, notifySuccess } from "@/lib/notify";
+import {
+  documentDelete,
+  documentsList,
+  documentsListByReferenceLocal,
+  documentUpload,
+  type SystemDocumentRow,
+} from "@/modules/documents/documents.repo";
 import { employeeGetLocal, employeePullToLocal } from "@/modules/employees/employees.repo";
 import {
   employeeSalaryHistoriesPullToLocal,
   salaryAdvancesPullToLocal,
   salaryPaymentsPullToLocal,
 } from "@/modules/payroll/payroll.repo";
+import { useLanguage } from "../../../context/LanguageContext";
 
 function money(value: number, currency: string = "USD"): string {
   return formatMoney(value, normalizeCurrency(currency));
@@ -25,14 +38,25 @@ function toDateLabel(value?: number | null): string {
   return new Date(value).toLocaleDateString();
 }
 
+function employeeDisplayName(employee: EmployeeRow | null | undefined): string {
+  if (!employee) return "Employee";
+  return [employee.first_name, employee.last_name].filter(Boolean).join(" ").trim() || employee.email || employee.uuid || "Employee";
+}
+
 export default function EmployeeProfilePage() {
   const params = useParams<{ uuid: string }>();
+  const { tr } = useLanguage();
   const uuid = String(params?.uuid ?? "");
   const [loading, setLoading] = useState(true);
   const [employee, setEmployee] = useState<EmployeeRow | null>(null);
   const [salaryHistory, setSalaryHistory] = useState<EmployeeSalaryHistoryRow[]>([]);
   const [payments, setPayments] = useState<SalaryPaymentRow[]>([]);
   const [advances, setAdvances] = useState<SalaryAdvanceRow[]>([]);
+  const [attachments, setAttachments] = useState<SystemDocumentRow[]>([]);
+  const [attachmentsLoading, setAttachmentsLoading] = useState(false);
+  const [attachmentFiles, setAttachmentFiles] = useState<File[]>([]);
+  const [attachmentSaving, setAttachmentSaving] = useState(false);
+  const [previewRow, setPreviewRow] = useState<SystemDocumentRow | null>(null);
 
   const loadLocal = useCallback(async () => {
     const localEmployee = await employeeGetLocal(uuid);
@@ -42,7 +66,7 @@ export default function EmployeeProfilePage() {
       setSalaryHistory([]);
       setPayments([]);
       setAdvances([]);
-      return;
+      return null;
     }
 
     const employeeId = Number(localEmployee.id);
@@ -55,12 +79,40 @@ export default function EmployeeProfilePage() {
     setSalaryHistory(historyRows.sort((a, b) => Number(b.updated_at ?? 0) - Number(a.updated_at ?? 0)));
     setPayments(paymentRows.sort((a, b) => Number(b.updated_at ?? 0) - Number(a.updated_at ?? 0)));
     setAdvances(advanceRows.sort((a, b) => Number(b.updated_at ?? 0) - Number(a.updated_at ?? 0)));
+    return localEmployee;
   }, [uuid]);
+
+  const loadAttachments = useCallback(
+    async (targetEmployee?: EmployeeRow | null, withRemotePull = false) => {
+      const row = targetEmployee ?? (uuid ? await employeeGetLocal(uuid) : null);
+      if (!row) {
+        setAttachments([]);
+        return;
+      }
+
+      setAttachmentsLoading(true);
+      try {
+        if (withRemotePull && typeof navigator !== "undefined" && navigator.onLine) {
+          await documentsList({ module: "employee", perPage: 200 }).catch(() => undefined);
+        }
+
+        const rows = await documentsListByReferenceLocal({
+          module: "employee",
+          referenceId: typeof row.id === "number" ? row.id : null,
+          referenceUuid: row.uuid,
+        });
+        setAttachments(rows);
+      } finally {
+        setAttachmentsLoading(false);
+      }
+    },
+    [uuid]
+  );
 
   const refresh = useCallback(async (showLoader = true) => {
     if (showLoader) setLoading(true);
     try {
-      await loadLocal();
+      let localEmployee = await loadLocal();
       try {
         await Promise.all([
           employeePullToLocal(),
@@ -71,11 +123,12 @@ export default function EmployeeProfilePage() {
       } catch {
         // Keep local data.
       }
-      await loadLocal();
+      localEmployee = await loadLocal();
+      await loadAttachments(localEmployee, true);
     } finally {
       if (showLoader) setLoading(false);
     }
-  }, [loadLocal]);
+  }, [loadAttachments, loadLocal]);
 
   useEffect(() => {
     void refresh();
@@ -85,11 +138,70 @@ export default function EmployeeProfilePage() {
     const onSyncComplete = () => {
       void refresh(false);
     };
+    const unsubscribeDocuments = subscribeAppEvent("documents:changed", () => {
+      void loadAttachments(undefined, false);
+    });
     window.addEventListener("sync:complete", onSyncComplete as EventListener);
     return () => {
+      unsubscribeDocuments();
       window.removeEventListener("sync:complete", onSyncComplete as EventListener);
     };
-  }, [refresh]);
+  }, [loadAttachments, refresh]);
+
+  const handleAttachmentUpload = useCallback(async () => {
+    if (!employee || attachmentFiles.length === 0 || attachmentSaving) return;
+
+    setAttachmentSaving(true);
+    try {
+      const referenceLabel = employeeDisplayName(employee);
+      const results = await Promise.allSettled(
+        attachmentFiles.map((file) =>
+          documentUpload({
+            module: "employee",
+            documentType: "employee_attachment",
+            documentTypeLabel: "Employee Attachment",
+            referenceId: typeof employee.id === "number" ? employee.id : 0,
+            referenceUuid: employee.uuid,
+            referenceLabel,
+            file,
+          })
+        )
+      );
+
+      const failedFiles = attachmentFiles.filter((_, index) => results[index]?.status === "rejected");
+      const succeeded = results.length - failedFiles.length;
+      setAttachmentFiles(failedFiles);
+      await loadAttachments(employee, false);
+
+      if (failedFiles.length === 0) {
+        notifySuccess(tr("Employee attachments uploaded."));
+      } else if (succeeded > 0) {
+        notifyError(tr("Some employee attachments could not be uploaded."));
+      } else {
+        notifyError(tr("Employee attachments could not be uploaded right now."));
+      }
+    } finally {
+      setAttachmentSaving(false);
+    }
+  }, [attachmentFiles, attachmentSaving, employee, loadAttachments, tr]);
+
+  const handleAttachmentDelete = useCallback(
+    async (row: SystemDocumentRow) => {
+      if (!window.confirm(tr(`Delete attachment ${row.file_name}?`))) return;
+
+      try {
+        await documentDelete(row.id);
+        if (previewRow?.id === row.id) {
+          setPreviewRow(null);
+        }
+        await loadAttachments(employee, false);
+        notifySuccess(tr("Attachment deleted."));
+      } catch (error: unknown) {
+        notifyError(error instanceof Error ? tr(error.message) : tr("Failed to delete attachment."));
+      }
+    },
+    [employee, loadAttachments, previewRow?.id, tr]
+  );
 
   const historyColumns = useMemo<Column<EmployeeSalaryHistoryRow>[]>(
     () => [
@@ -230,6 +342,51 @@ export default function EmployeeProfilePage() {
           </div>
         </div>
 
+        <section className="mt-8 rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
+          <div className="mb-4 flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
+            <div>
+              <h2 className="text-lg font-semibold text-slate-900 dark:text-white">{tr("Employee Attachments")}</h2>
+              <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
+                {tr("Preview, download, add, and delete the files linked to this employee.")}
+              </p>
+            </div>
+            <Badge color="blue">{tr(`${attachments.length} File${attachments.length === 1 ? "" : "s"}`)}</Badge>
+          </div>
+
+          <DocumentFileDropzone
+            files={attachmentFiles}
+            onFilesChange={setAttachmentFiles}
+            onRemoveFile={(index) => setAttachmentFiles((files) => files.filter((_, itemIndex) => itemIndex !== index))}
+            onClearFiles={() => setAttachmentFiles([])}
+            multiple
+            disabled={!employee || attachmentSaving}
+            title="Drop employee documents here"
+            subtitle="Drag and drop multiple employee files, or browse from your device."
+            summaryTitle="Employee Attachment Summary"
+            summaryText="Each file is linked to this employee and kept offline-first until it can sync."
+            summaryDetails={[
+              { label: "Files Ready", value: String(attachmentFiles.length) },
+              { label: "Mode", value: "Offline-first document storage" },
+            ]}
+            emptyStateText="No employee documents selected yet."
+          />
+
+          <div className="mt-4 flex justify-end">
+            <button
+              type="button"
+              disabled={!employee || attachmentFiles.length === 0 || attachmentSaving}
+              onClick={handleAttachmentUpload}
+              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+            >
+              {attachmentSaving ? tr("Uploading...") : tr("Upload Attachments")}
+            </button>
+          </div>
+
+          <div className="mt-6">
+            <DocumentsTable rows={attachments} loading={attachmentsLoading} onPreview={setPreviewRow} onDelete={handleAttachmentDelete} />
+          </div>
+        </section>
+
         <div className="mt-8">
           <PageHeader title="Salary History" subtitle="Every recorded base-salary change for this employee" />
           <DataTable columns={historyColumns} data={salaryHistory} loading={loading} searchKeys={["reason", "source", "changed_by_name"]} pageSize={10} compact />
@@ -245,6 +402,7 @@ export default function EmployeeProfilePage() {
           <DataTable columns={advanceColumns} data={advances} loading={loading} searchKeys={["reason", "status"]} pageSize={10} compact />
         </div>
       </div>
+      <DocumentPreviewModal row={previewRow} onClose={() => setPreviewRow(null)} />
     </RequirePermission>
   );
 }

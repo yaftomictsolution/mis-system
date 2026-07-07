@@ -29,6 +29,7 @@ import {
   type SalaryPaymentInput,
 } from "@/modules/payroll/payroll.repo";
 import { notifyError } from "@/lib/notify";
+import { useLanguage } from "../../context/LanguageContext";
 
 type PayrollTab = "payments" | "advances";
 
@@ -91,6 +92,11 @@ function money(value: number, currency: string = "USD"): string {
   return formatMoney(value, normalizeCurrency(currency));
 }
 
+function payrollStatusLabel(status: string | null | undefined, tr: (text: string) => string): string {
+  return tr(String(status || "").replace(/_/g, " "));
+}
+
+
 function createEmptyAdvanceForm(): AdvanceFormState {
   return {
     employee_id: "",
@@ -142,6 +148,7 @@ function normalizePaymentForm(row: SalaryPaymentRow): PaymentFormState {
 }
 
 export default function PayrollPage() {
+  const { tr } = useLanguage();
   const [tab, setTab] = useState<PayrollTab>("payments");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -241,14 +248,14 @@ export default function PayrollPage() {
       }
       await loadLocal();
       if (showFailureToast && pullFailed && advances.length === 0 && payments.length === 0) {
-        notifyError("Unable to refresh payroll data from server. Using local data only.");
+        notifyError(tr("Unable to refresh payroll data from server. Using local data only."));
       }
     } finally {
       if (showLoader) {
         setLoading(false);
       }
     }
-  }, [advances.length, loadLocal, payments.length]);
+  }, [advances.length, loadLocal, payments.length, tr]);
 
   useEffect(() => {
     void refresh();
@@ -535,11 +542,11 @@ export default function PayrollPage() {
       closeAdvanceForm();
       await loadLocal();
     } catch (error: unknown) {
-      setAdvanceFormError(error instanceof Error ? error.message : "Unable to save salary advance.");
+      setAdvanceFormError(error instanceof Error ? tr(error.message) : tr("Unable to save salary advance."));
     } finally {
       setSaving(false);
     }
-  }, [advanceForm, closeAdvanceForm, editingAdvance?.currency_code, editingAdvance?.uuid, loadLocal, saving, selectedAdvanceEmployee?.salaryCurrency]);
+  }, [advanceForm, closeAdvanceForm, editingAdvance?.currency_code, editingAdvance?.uuid, loadLocal, saving, selectedAdvanceEmployee?.salaryCurrency, tr]);
 
   const submitPayment = useCallback(async () => {
     if (saving) return;
@@ -582,7 +589,7 @@ export default function PayrollPage() {
       await salaryAdvancesPullToLocal();
       await loadLocal();
     } catch (error: unknown) {
-      setPaymentFormError(error instanceof Error ? error.message : "Unable to save salary payment.");
+      setPaymentFormError(error instanceof Error ? tr(error.message) : tr("Unable to save salary payment."));
     } finally {
       setSaving(false);
     }
@@ -599,6 +606,7 @@ export default function PayrollPage() {
     selectedAccount,
     selectedAccountPaymentAmount,
     selectedSalaryCurrency,
+    tr,
   ]);
 
   const confirmDelete = useCallback(async () => {
@@ -618,37 +626,37 @@ export default function PayrollPage() {
 
   const advanceColumns = useMemo<Column<SalaryAdvanceRow>[]>(
     () => [
-      { key: "employee_name", label: "Employee", render: (item) => <span className="font-semibold">{item.employee_name || "-"}</span> },
-      { key: "amount", label: "Amount", render: (item) => money(Number(item.amount ?? 0)) },
-      { key: "deducted_amount", label: "Deducted", render: (item) => money(Number(item.deducted_amount ?? 0)) },
-      { key: "remaining_amount", label: "Remaining", render: (item) => <span className="font-semibold">{money(Number(item.remaining_amount ?? 0))}</span> },
-      { key: "reason", label: "Reason", render: (item) => <span>{item.reason || "-"}</span> },
+      { key: "employee_name", label: tr("Employee"), render: (item) => <span className="font-semibold">{item.employee_name || "-"}</span> },
+      { key: "amount", label: tr("Amount"), render: (item) => money(Number(item.amount ?? 0)) },
+      { key: "deducted_amount", label: tr("Deducted"), render: (item) => money(Number(item.deducted_amount ?? 0)) },
+      { key: "remaining_amount", label: tr("Remaining"), render: (item) => <span className="font-semibold">{money(Number(item.remaining_amount ?? 0))}</span> },
+      { key: "reason", label: tr("Reason"), render: (item) => <span>{item.reason || "-"}</span> },
       {
         key: "status",
-        label: "Status",
+        label: tr("Status"),
         render: (item) => (
           <Badge color={item.status === "approved" ? "emerald" : item.status === "partial_deducted" ? "blue" : item.status === "deducted" ? "purple" : item.status === "rejected" ? "red" : "amber"}>
-            {item.status}
+            {payrollStatusLabel(item.status, tr)}
           </Badge>
         ),
       },
-      { key: "updated_at", label: "Updated", render: (item) => toDateLabel(item.updated_at) },
+      { key: "updated_at", label: tr("Updated"), render: (item) => toDateLabel(item.updated_at) },
     ],
-    []
+    [tr]
   );
 
   const paymentColumns = useMemo<Column<SalaryPaymentRow>[]>(
     () => [
-      { key: "employee_name", label: "Employee", render: (item) => <span className="font-semibold">{item.employee_name || "-"}</span> },
-      { key: "period", label: "Period", render: (item) => <span>{item.period || "-"}</span> },
-      { key: "gross_salary", label: "Gross", render: (item) => money(Number(item.gross_salary ?? 0), item.salary_currency_code || "USD") },
-      { key: "advance_deducted", label: "Advance", render: (item) => money(Number(item.advance_deducted ?? 0), item.salary_currency_code || "USD") },
-      { key: "tax_deducted", label: "Tax", render: (item) => `${Number(item.tax_percentage ?? 0).toFixed(2)}% (${money(Number(item.tax_deducted ?? 0), item.salary_currency_code || "USD")})` },
-      { key: "other_deductions", label: "Other", render: (item) => money(Number(item.other_deductions ?? 0), item.salary_currency_code || "USD") },
-      { key: "net_salary", label: "Net", render: (item) => <span className="font-semibold text-emerald-700 dark:text-emerald-400">{money(Number(item.net_salary ?? 0), item.salary_currency_code || "USD")}</span> },
+      { key: "employee_name", label: tr("Employee"), render: (item) => <span className="font-semibold">{item.employee_name || "-"}</span> },
+      { key: "period", label: tr("Period"), render: (item) => <span>{item.period || "-"}</span> },
+      { key: "gross_salary", label: tr("Gross"), render: (item) => money(Number(item.gross_salary ?? 0), item.salary_currency_code || "USD") },
+      { key: "advance_deducted", label: tr("Advance"), render: (item) => money(Number(item.advance_deducted ?? 0), item.salary_currency_code || "USD") },
+      { key: "tax_deducted", label: tr("Tax"), render: (item) => `${Number(item.tax_percentage ?? 0).toFixed(2)}% (${money(Number(item.tax_deducted ?? 0), item.salary_currency_code || "USD")})` },
+      { key: "other_deductions", label: tr("Other"), render: (item) => money(Number(item.other_deductions ?? 0), item.salary_currency_code || "USD") },
+      { key: "net_salary", label: tr("Net"), render: (item) => <span className="font-semibold text-emerald-700 dark:text-emerald-400">{money(Number(item.net_salary ?? 0), item.salary_currency_code || "USD")}</span> },
       {
         key: "net_salary_account_amount",
-        label: "Payout",
+        label: tr("Payout"),
         render: (item) =>
           item.net_salary_account_amount !== null && item.net_salary_account_amount !== undefined
             ? money(Number(item.net_salary_account_amount ?? 0), item.payment_currency_code || item.account_currency || "USD")
@@ -656,52 +664,52 @@ export default function PayrollPage() {
       },
       {
         key: "account_name",
-        label: "Paid From",
+        label: tr("Paid From"),
         render: (item) => <span>{item.account_name ? `${item.account_name} (${item.payment_currency_code || item.account_currency || "USD"})` : "-"}</span>,
       },
       {
         key: "status",
-        label: "Status",
+        label: tr("Status"),
         render: (item) => (
-          <Badge color={item.status === "paid" ? "emerald" : item.status === "cancelled" ? "red" : "blue"}>{item.status}</Badge>
+          <Badge color={item.status === "paid" ? "emerald" : item.status === "cancelled" ? "red" : "blue"}>{payrollStatusLabel(item.status, tr)}</Badge>
         ),
       },
-      { key: "paid_at", label: "Paid At", render: (item) => toDateLabel(item.paid_at) },
+      { key: "paid_at", label: tr("Paid At"), render: (item) => toDateLabel(item.paid_at) },
       {
         key: "payslip",
-        label: "Payslip",
+        label: tr("Payslip"),
         render: (item) => (
           <button
             type="button"
             onClick={() => openPayslipPrintPage(item)}
             className="rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300 dark:hover:bg-blue-500/20"
           >
-            Print Payslip
+            {tr("Print Payslip")}
           </button>
         ),
       },
     ],
-    [openPayslipPrintPage]
+    [openPayslipPrintPage, tr]
   );
 
   return (
     <RequirePermission permission="payroll.view">
       <div className="mx-auto max-w-[1600px] p-6 lg:p-8">
-        <PageHeader title="Payroll" subtitle="Manage salary payments and salary advances with online and offline sync">
+        <PageHeader title={tr("Payroll")} subtitle={tr("Manage salary payments and salary advances with online and offline sync")}>
           <div className="flex flex-wrap gap-2">
             <button
               type="button"
               onClick={() => setTab("payments")}
               className={`rounded-lg px-4 py-2 text-sm font-medium transition-colors ${tab === "payments" ? "bg-blue-600 text-white" : "border border-slate-300 text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]"}`}
             >
-              Salary Payments
+              {tr("Salary Payments")}
             </button>
             <button
               type="button"
               onClick={() => setTab("advances")}
               className={`rounded-lg px-4 py-2 text-sm font-medium transition-colors ${tab === "advances" ? "bg-blue-600 text-white" : "border border-slate-300 text-slate-700 hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]"}`}
             >
-              Salary Advances
+              {tr("Salary Advances")}
             </button>
             <button
               type="button"
@@ -714,25 +722,25 @@ export default function PayrollPage() {
               }}
               className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-700"
             >
-              {tab === "payments" ? "Create Salary Payment" : "Create Salary Advance"}
+              {tab === "payments" ? tr("Create Salary Payment") : tr("Create Salary Advance")}
             </button>
           </div>
         </PageHeader>
 
         <div className="mt-6 grid gap-4 md:grid-cols-3">
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
-            <div className="text-sm font-medium text-slate-500">Employees Cached</div>
+            <div className="text-sm font-medium text-slate-500">{tr("Employees Cached")}</div>
             <div className="mt-2 text-3xl font-semibold text-slate-900 dark:text-white">{employees.length}</div>
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
-            <div className="text-sm font-medium text-slate-500">Approved Advances</div>
+            <div className="text-sm font-medium text-slate-500">{tr("Approved Advances")}</div>
             <div className="mt-2 text-3xl font-semibold text-slate-900 dark:text-white">{money(advanceSummary.approvedAmountUsd, "USD")}</div>
-            <div className="mt-1 text-xs text-slate-500">{advanceSummary.approvedCount} approved, {advanceSummary.pendingCount} pending (USD eq.)</div>
+            <div className="mt-1 text-xs text-slate-500">{advanceSummary.approvedCount} {tr("approved")}, {advanceSummary.pendingCount} {tr("pending")} {tr("(USD eq.)")}</div>
           </div>
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
-            <div className="text-sm font-medium text-slate-500">Paid Salary</div>
+            <div className="text-sm font-medium text-slate-500">{tr("Paid Salary")}</div>
             <div className="mt-2 text-3xl font-semibold text-slate-900 dark:text-white">{money(paymentSummary.totalNetUsd, "USD")}</div>
-            <div className="mt-1 text-xs text-slate-500">{paymentSummary.paidCount} paid records, gross {money(paymentSummary.totalGrossUsd, "USD")} (USD eq.)</div>
+            <div className="mt-1 text-xs text-slate-500">{paymentSummary.paidCount} {tr("paid records")}, {tr("gross")} {money(paymentSummary.totalGrossUsd, "USD")} {tr("(USD eq.)")}</div>
           </div>
         </div>
 
@@ -766,13 +774,13 @@ export default function PayrollPage() {
       <Modal
         isOpen={advanceFormOpen}
         onClose={closeAdvanceForm}
-        title={editingAdvance ? "Edit Salary Advance" : "Create Salary Advance"}
+        title={editingAdvance ? tr("Edit Salary Advance") : tr("Create Salary Advance")}
         size="md"
       >
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <FormField
-              label="Employee"
+              label={tr("Employee")}
               type="select"
               value={advanceForm.employee_id}
               onChange={(value) => setAdvanceForm((prev) => ({ ...prev, employee_id: String(value) }))}
@@ -780,14 +788,14 @@ export default function PayrollPage() {
               required
             />
             <FormField
-              label="Amount"
+              label={tr("Amount")}
               type="number"
               value={advanceForm.amount}
               onChange={(value) => setAdvanceForm((prev) => ({ ...prev, amount: String(value) }))}
               required
             />
             <FormField
-              label="Status"
+              label={tr("Status")}
               type="select"
               value={advanceForm.status}
               onChange={(value) =>
@@ -797,21 +805,21 @@ export default function PayrollPage() {
                 }))
               }
               options={[
-                { value: "pending", label: "Pending" },
-                { value: "approved", label: "Approved" },
-                { value: "partial_deducted", label: "Partial Deducted" },
-                { value: "deducted", label: "Deducted" },
-                { value: "rejected", label: "Rejected" },
+                { value: "pending", label: tr("Pending") },
+                { value: "approved", label: tr("Approved") },
+                { value: "partial_deducted", label: tr("Partial Deducted") },
+                { value: "deducted", label: tr("Deducted") },
+                { value: "rejected", label: tr("Rejected") },
               ]}
               required
             />
           </div>
           <FormField
-            label="Reason"
+            label={tr("Reason")}
             type="textarea"
             value={advanceForm.reason}
             onChange={(value) => setAdvanceForm((prev) => ({ ...prev, reason: String(value) }))}
-            placeholder="Advance reason"
+            placeholder={tr("Advance reason")}
             rows={4}
           />
           {advanceFormError && <p className="text-sm text-red-600">{advanceFormError}</p>}
@@ -821,7 +829,7 @@ export default function PayrollPage() {
               onClick={closeAdvanceForm}
               className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
             >
-              Cancel
+              {tr("Cancel")}
             </button>
             <button
               type="button"
@@ -831,7 +839,7 @@ export default function PayrollPage() {
               }}
               className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {saving ? "Saving..." : editingAdvance ? "Update Advance" : "Create Advance"}
+              {saving ? tr("Saving...") : editingAdvance ? tr("Update Advance") : tr("Create Advance")}
             </button>
           </div>
         </div>
@@ -840,13 +848,13 @@ export default function PayrollPage() {
       <Modal
         isOpen={paymentFormOpen}
         onClose={closePaymentForm}
-        title={editingPayment ? "Edit Salary Payment" : "Create Salary Payment"}
+        title={editingPayment ? tr("Edit Salary Payment") : tr("Create Salary Payment")}
         size="lg"
       >
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
             <FormField
-              label="Employee"
+              label={tr("Employee")}
               type="select"
               value={paymentForm.employee_id}
               onChange={(value) => {
@@ -864,33 +872,33 @@ export default function PayrollPage() {
               required
             />
             <FormField
-              label="Period"
+              label={tr("Period")}
               value={paymentForm.period}
               onChange={(value) => setPaymentForm((prev) => ({ ...prev, period: String(value) }))}
-              placeholder="YYYY-MM"
+              placeholder={tr("YYYY-MM")}
               required
             />
             <FormField
-              label={`Gross Salary (${selectedSalaryCurrency})`}
+              label={`${tr("Gross Salary")} (${selectedSalaryCurrency})`}
               type="number"
               value={paymentForm.gross_salary}
               onChange={(value) => setPaymentForm((prev) => ({ ...prev, gross_salary: String(value) }))}
               required
             />
             <FormField
-              label={`Advance Deducted (${selectedSalaryCurrency})`}
+              label={`${tr("Advance Deducted")} (${selectedSalaryCurrency})`}
               type="number"
               value={paymentForm.advance_deducted}
               onChange={(value) => setPaymentForm((prev) => ({ ...prev, advance_deducted: String(value) }))}
             />
             <FormField
-              label="Tax Percentage (%)"
+              label={tr("Tax Percentage (%)")}
               type="number"
               value={paymentForm.tax_percentage}
               onChange={(value) => setPaymentForm((prev) => ({ ...prev, tax_percentage: String(value) }))}
             />
             <FormField
-              label="Status"
+              label={tr("Status")}
               type="select"
               value={paymentForm.status}
               onChange={(value) =>
@@ -900,61 +908,61 @@ export default function PayrollPage() {
                 }))
               }
               options={[
-                { value: "draft", label: "Draft" },
-                { value: "paid", label: "Paid" },
-                { value: "cancelled", label: "Cancelled" },
+                { value: "draft", label: tr("Draft") },
+                { value: "paid", label: tr("Paid") },
+                { value: "cancelled", label: tr("Cancelled") },
               ]}
               required
             />
             <FormField
-              label="Payment Account"
+              label={tr("Payment Account")}
               type="select"
               value={paymentForm.account_id}
               onChange={(value) => setPaymentForm((prev) => ({ ...prev, account_id: String(value) }))}
               options={accountOptions}
-              placeholder="Select account"
+              placeholder={tr("Select account")}
             />
             <FormField
-              label="Paid At"
+              label={tr("Paid At")}
               type="date"
               value={paymentForm.paid_at}
               onChange={(value) => setPaymentForm((prev) => ({ ...prev, paid_at: String(value) }))}
             />
           </div>
           <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700 dark:border-[#2a2a3e] dark:bg-[#0a0a0f] dark:text-slate-200">
-            Salary currency for this payroll record: <span className="font-semibold">{selectedSalaryCurrency}</span>
+            {tr("Salary currency for this payroll record:")} <span className="font-semibold">{selectedSalaryCurrency}</span>
           </div>
           {selectedAccount && (
             <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700 dark:border-[#2a2a3e] dark:bg-[#0a0a0f] dark:text-slate-200">
-              Selected account balance: <span className="font-semibold">{money(selectedAccount.currentBalance, selectedAccount.currency)}</span>
+              {tr("Selected account balance:")} <span className="font-semibold">{money(selectedAccount.currentBalance, selectedAccount.currency)}</span>
               <span className="ml-2 text-slate-500">({selectedAccount.currency})</span>
             </div>
           )}
           {selectedAccount && selectedAccountCurrency !== selectedSalaryCurrency && (
             <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800 dark:border-blue-500/20 dark:bg-blue-500/10 dark:text-blue-200">
-              Official rate in use: <span className="font-semibold">{formatExchangeRate(selectedAccountRateSnapshot)}</span>
+              {tr("Official rate in use:")} <span className="font-semibold">{formatExchangeRate(selectedAccountRateSnapshot)}</span>
             </div>
           )}
           {selectedAccount && paymentForm.status === "paid" && missingExchangeRateForSelectedAccount && (
             <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-200">
-              No active official USD to AFN rate is cached. Create or sync today&apos;s rate before paying from an AFN account.
+              {tr("No active official USD to AFN rate is cached. Create or sync today&apos;s rate before paying from an AFN account.")}
             </div>
           )}
           {selectedAccount && paymentForm.status === "paid" && selectedAccountPaymentAmount !== null && (
             <div className="rounded-lg border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-800 dark:border-blue-500/20 dark:bg-blue-500/10 dark:text-blue-200">
-              This payment will post as <span className="font-semibold">{money(selectedAccountPaymentAmount, selectedAccount.currency)}</span> from the selected account.
-              <span className="ml-2 text-blue-700/80 dark:text-blue-200/80">Base payroll amount remains {money(currentNetSalary, selectedSalaryCurrency)}.</span>
+              {tr("This payment will post as")} <span className="font-semibold">{money(selectedAccountPaymentAmount, selectedAccount.currency)}</span> {tr("from the selected account.")}
+              <span className="ml-2 text-blue-700/80 dark:text-blue-200/80">{tr("Base payroll amount remains")} {money(currentNetSalary, selectedSalaryCurrency)}.</span>
             </div>
           )}
           {selectedAccount && paymentForm.status === "paid" && accountBalanceInsufficient && (
             <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-200">
-              Insufficient account balance. Available for this payment:{" "}
-              <span className="font-semibold">{money(effectiveSelectedAccountBalance, selectedAccount.currency)}</span>. Required converted payout:{" "}
+              {tr("Insufficient account balance. Available for this payment:")}{" "}
+              <span className="font-semibold">{money(effectiveSelectedAccountBalance, selectedAccount.currency)}</span>. {tr("Required converted payout:")}{" "}
               <span className="font-semibold">{money(selectedAccountPaymentAmount ?? 0, selectedAccount.currency)}</span>.
             </div>
           )}
           <div className="rounded-lg border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-800 dark:border-emerald-500/20 dark:bg-emerald-500/10 dark:text-emerald-200">
-            Net salary will be saved as <span className="font-semibold">{money(currentNetSalary, selectedSalaryCurrency)}</span>
+            {tr("Net salary will be saved as")} <span className="font-semibold">{money(currentNetSalary, selectedSalaryCurrency)}</span>
           </div>
           {paymentFormError && <p className="text-sm text-red-600">{paymentFormError}</p>}
           <div className="flex justify-end gap-3">
@@ -963,7 +971,7 @@ export default function PayrollPage() {
               onClick={closePaymentForm}
               className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
             >
-              Cancel
+              {tr("Cancel")}
             </button>
             <button
               type="button"
@@ -973,7 +981,7 @@ export default function PayrollPage() {
               }}
               className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {saving ? "Saving..." : editingPayment ? "Update Payment" : "Create Payment"}
+              {saving ? tr("Saving...") : editingPayment ? tr("Update Payment") : tr("Create Payment")}
             </button>
           </div>
         </div>
@@ -985,8 +993,8 @@ export default function PayrollPage() {
         onConfirm={() => {
           void confirmDelete();
         }}
-        title={pendingDelete?.type === "payments" ? "Delete Salary Payment" : "Delete Salary Advance"}
-        message={`Are you sure you want to delete this ${pendingDelete?.type === "payments" ? "salary payment" : "salary advance"}?`}
+        title={pendingDelete?.type === "payments" ? tr("Delete Salary Payment") : tr("Delete Salary Advance")}
+        message={`${tr("Are you sure you want to delete this")} ${pendingDelete?.type === "payments" ? tr("salary payment") : tr("salary advance")}?`}
       />
     </RequirePermission>
   );

@@ -110,6 +110,22 @@ export type UserRow = {
 export type ApartmentRow = {
   id: number;
   uuid: string;  
+  project_id?: number | null;
+  project_uuid?: string | null;
+  project_name?: string | null;
+  project_location?: string | null;
+  township_id?: number | null;
+  township_uuid?: string | null;
+  township_code?: string | null;
+  township_name?: string | null;
+  township_location?: string | null;
+  current_owner_sale_id?: number | null;
+  current_owner_sale_uuid?: string | null;
+  current_owner_sale_sale_id?: string | null;
+  current_owner_ownership_sequence?: number | null;
+  current_owner_customer_id?: number | null;
+  current_owner_customer_uuid?: string | null;
+  current_owner_customer_name?: string | null;
   apartment_code: string;
   total_price?: number;
   apartment_image_url?: string | null;
@@ -144,6 +160,16 @@ export type ApartmentSaleRow = {
   id?: number;
   uuid: string;
   sale_id?: string;
+  sale_kind?: "primary" | "resale";
+  previous_sale_id?: number | null;
+  previous_sale_uuid?: string | null;
+  previous_sale_sale_id?: string | null;
+  seller_customer_id?: number | null;
+  seller_customer_uuid?: string | null;
+  seller_customer_name?: string | null;
+  ownership_sequence?: number | null;
+  ownership_started_at?: number | null;
+  ownership_ended_at?: number | null;
   sale_date:number;
   total_price:number;
   discount:number;
@@ -186,6 +212,8 @@ export type ApartmentSaleRow = {
   can_delete?: boolean;
   customer_id: number;
   apartment_id: number;
+  customer_uuid?: string | null;
+  apartment_uuid?: string | null;
   status: string;
   updated_at: number;
 };
@@ -206,6 +234,7 @@ export type InstallmentRow = {
   apartment_id?: number;
   customer_id?: number;
   sale_status?: string;
+  local_only?: boolean;
   updated_at: number;
   created_at?: number;
 };
@@ -420,6 +449,54 @@ export type AccountTransactionRow = {
   created_at?: number;
 };
 
+export type OfflineFileAttachmentRow = {
+  id: string;
+  file_name: string;
+  file_type: string;
+  file_size: number;
+  file_blob: Blob;
+  created_at: number;
+};
+
+export type ExpenseCategoryRow = {
+  uuid: string;
+  name: string;
+  description?: string | null;
+  is_active: boolean;
+  updated_at: number;
+  created_at?: number;
+};
+
+export type ExpenseRow = {
+  uuid: string;
+  expense_number: string;
+  expense_date: number;
+  amount: number;
+  currency_code: string;
+  expense_category_uuid?: string | null;
+  expense_category_name?: string | null;
+  expense_description?: string | null;
+  money_recipient: string;
+  payment_status: string;
+  attachments?: OfflineFileAttachmentRow[];
+  updated_at: number;
+  created_at?: number;
+};
+
+export type ReceivablePayableRow = {
+  uuid: string;
+  entry_number: string;
+  entry_type: "receivable" | "payable";
+  person_company_name: string;
+  amount: number;
+  currency_code: string;
+  due_date: number;
+  payment_status: string;
+  notes?: string | null;
+  updated_at: number;
+  created_at?: number;
+};
+
 export type ExchangeRateRow = {
   id?: number;
   uuid: string;
@@ -461,10 +538,74 @@ export type VendorRow = {
   id?: number;
   uuid: string;
   name: string;
+  partner_type?: "supplier" | "contractor" | "subcontractor" | "service_provider" | "other" | null;
   phone?: string | null;
   email?: string | null;
   address?: string | null;
   status: string;
+  updated_at: number;
+  created_at?: number;
+};
+
+export type ProjectContractRow = {
+  id?: number;
+  uuid: string;
+  contract_number: string;
+  contract_role: "main_contractor" | "subcontractor";
+  parent_contract_uuid?: string | null;
+  parent_contract_number?: string | null;
+  project_id?: number | null;
+  project_uuid?: string | null;
+  project_name?: string | null;
+  township_id?: number | null;
+  township_uuid?: string | null;
+  township_name?: string | null;
+  apartment_id?: number | null;
+  apartment_uuid?: string | null;
+  apartment_code?: string | null;
+  contractor_id?: number | null;
+  contractor_uuid?: string | null;
+  contractor_name: string;
+  scope_type: "project" | "township" | "apartment" | "service";
+  scope_description: string;
+  contract_amount: number;
+  currency_code: string;
+  retention_percent: number;
+  advance_amount: number;
+  paid_amount: number;
+  payable_amount: number;
+  progress_percent: number;
+  status: "draft" | "active" | "paused" | "completed" | "terminated";
+  start_date?: number | null;
+  end_date?: number | null;
+  notes?: string | null;
+  attachments?: OfflineFileAttachmentRow[];
+  updated_at: number;
+  created_at?: number;
+};
+
+export type ProjectContractPaymentRow = {
+  id?: number;
+  uuid: string;
+  payment_number: string;
+  contract_uuid: string;
+  contract_number?: string | null;
+  contractor_name?: string | null;
+  project_id?: number | null;
+  project_uuid?: string | null;
+  project_name?: string | null;
+  amount: number;
+  currency_code: string;
+  payment_date: number;
+  payment_method?: string | null;
+  account_id?: number | null;
+  account_uuid?: string | null;
+  account_name?: string | null;
+  account_currency?: string | null;
+  account_transaction_uuid?: string | null;
+  expense_uuid?: string | null;
+  notes?: string | null;
+  status: "posted" | "void";
   updated_at: number;
   created_at?: number;
 };
@@ -542,6 +683,7 @@ export type ProjectRow = {
   status: string;
   start_date?: number | null;
   end_date?: number | null;
+  township_count?: number;
   assigned_employee_ids?: number[];
   assigned_employees?: Array<{
     id?: number | null;
@@ -550,6 +692,51 @@ export type ProjectRow = {
     job_title?: string | null;
     status?: string | null;
   }>;
+  updated_at: number;
+  created_at?: number;
+};
+
+export type TownshipRow = {
+  id?: number;
+  uuid: string;
+  project_id: number;
+  project_uuid?: string | null;
+  project_name?: string | null;
+  project_location?: string | null;
+  code: string;
+  name: string;
+  location?: string | null;
+  status: string;
+  notes?: string | null;
+  apartment_count?: number;
+  updated_at: number;
+  created_at?: number;
+};
+
+export type ApartmentAssignmentHistoryRow = {
+  id?: number;
+  uuid: string;
+  apartment_id: number;
+  apartment_uuid?: string | null;
+  apartment_code?: string | null;
+  unit_number?: string | null;
+  project_id?: number | null;
+  project_uuid?: string | null;
+  project_name?: string | null;
+  project_location?: string | null;
+  township_id?: number | null;
+  township_uuid?: string | null;
+  township_code?: string | null;
+  township_name?: string | null;
+  township_location?: string | null;
+  previous_project_id?: number | null;
+  previous_township_id?: number | null;
+  created_by_user_id?: number | null;
+  created_by_user_uuid?: string | null;
+  created_by_user_name?: string | null;
+  change_type: string;
+  notes?: string | null;
+  assigned_at: number;
   updated_at: number;
   created_at?: number;
 };
@@ -902,13 +1089,20 @@ export class LocalDB extends Dexie {
   salary_payments!: Table<SalaryPaymentRow, string>;
   accounts!: Table<AccountRow, string>;
   account_transactions!: Table<AccountTransactionRow, string>;
+  expense_categories!: Table<ExpenseCategoryRow, string>;
+  expenses!: Table<ExpenseRow, string>;
+  receivable_payables!: Table<ReceivablePayableRow, string>;
   exchange_rates!: Table<ExchangeRateRow, string>;
   employee_salary_histories!: Table<EmployeeSalaryHistoryRow, string>;
   vendors!: Table<VendorRow, string>;
+  project_contracts!: Table<ProjectContractRow, string>;
+  project_contract_payments!: Table<ProjectContractPaymentRow, string>;
   warehouses!: Table<WarehouseRow, string>;
   materials!: Table<MaterialRow, string>;
   company_assets!: Table<CompanyAssetRow, string>;
   projects!: Table<ProjectRow, string>;
+  townships!: Table<TownshipRow, string>;
+  apartment_assignment_histories!: Table<ApartmentAssignmentHistoryRow, string>;
   material_requests!: Table<MaterialRequestRow, string>;
   purchase_requests!: Table<PurchaseRequestRow, string>;
   asset_requests!: Table<AssetRequestRow, string>;
@@ -1658,6 +1852,278 @@ export class LocalDB extends Dexie {
       admin_notifications: "&id, updated_at, read_at, category, created_at",
     });
 
+    this.version(29).stores({
+      sync_queue: "++id, created_at, entity, uuid, local_key",
+      pending_module_ops: "++id, created_at, module, action, target_id",
+      pending_attachments: "++id, created_at, entity, entity_uuid",
+      session: "++id, expires_at",
+      api_cache: "&key, updated_at",
+      customers: "&uuid, updated_at, phone, name",
+      roles: "&uuid, updated_at, name",
+      users: "&uuid, updated_at, name,phone",
+      apartments: "&uuid, updated_at, apartment_code, usage_type",
+      employees: "&uuid, updated_at, last_name, first_name, biometric_user_id, status, salary_type, salary_currency_code, email, phone",
+      apartment_sales: "&uuid, updated_at, sale_date, status, apartment_id, customer_id",
+      installments: "&uuid, updated_at, due_date, status, apartment_sale_id, sale_uuid",
+      apartment_sale_financials: "&sale_uuid, updated_at, apartment_sale_id",
+      rentals: "&uuid, updated_at, status, apartment_id, tenant_id, rental_id, next_due_date",
+      rental_payments: "&uuid, updated_at, rental_id, due_date, status, payment_type, tenant_id, rental_uuid, bill_no, approved_at",
+      salary_advances: "&uuid, updated_at, employee_id, status, currency_code, amount, remaining_amount, created_at",
+      salary_advance_deductions: "&uuid, salary_payment_uuid, salary_advance_uuid, updated_at, created_at",
+      salary_payments: "&uuid, updated_at, employee_id, status, period, salary_currency_code, paid_at, account_id, payment_currency_code, created_at",
+      accounts: "&uuid, updated_at, name, account_type, currency, status",
+      account_transactions: "&uuid, updated_at, account_id, transaction_date, module, reference_type, status, currency_code",
+      expense_categories: "&uuid, updated_at, name, is_active",
+      expenses: "&uuid, updated_at, expense_date, expense_number, expense_category_uuid, payment_status, money_recipient",
+      receivable_payables: "&uuid, updated_at, due_date, entry_type, payment_status, person_company_name",
+      exchange_rates: "&uuid, updated_at, effective_date, is_active, base_currency, quote_currency",
+      employee_salary_histories: "&uuid, updated_at, employee_id, effective_from, source, created_at",
+      vendors: "&uuid, updated_at, name, email, status",
+      warehouses: "&uuid, updated_at, name, location, status",
+      materials: "&uuid, updated_at, name, material_type, status, supplier_id, quantity, reference_unit_price, min_stock_level, expiry_date",
+      company_assets: "&uuid, updated_at, asset_code, asset_name, asset_type, status, supplier_id, current_employee_id, current_project_id, current_warehouse_id",
+      projects: "&uuid, updated_at, name, status, start_date, end_date, project_manager_user_id",
+      material_requests: "&uuid, updated_at, request_no, status, warehouse_id, requested_by_user_id, project_id, requested_at",
+      purchase_requests: "&uuid, updated_at, request_no, request_type, status, warehouse_id, vendor_id, requested_by_user_id, project_id, requested_at, payment_processed_at, received_at",
+      asset_requests: "&uuid, updated_at, request_no, status, requested_by_employee_id, requested_asset_id, project_id, requested_at, assigned_date",
+      stock_movements: "&uuid, updated_at, movement_date, material_id, warehouse_id, project_id, movement_type, reference_type",
+      warehouse_material_stocks: "&uuid, updated_at, warehouse_id, material_id, warehouse_name, material_name",
+      project_material_stocks: "&uuid, updated_at, project_id, material_id, project_name, material_name",
+      system_documents: "id, updated_at, module, reference_id, reference_uuid, document_type, created_at",
+      document_types: "&uuid, updated_at, module, code, label, is_active",
+      crm_messages: "id, updated_at, customer_id, status, channel, created_at",
+      admin_notifications: "&id, updated_at, read_at, category, created_at",
+    });
+
+    this.version(30).stores({
+      sync_queue: "++id, created_at, entity, uuid, local_key",
+      pending_module_ops: "++id, created_at, module, action, target_id",
+      pending_attachments: "++id, created_at, entity, entity_uuid",
+      session: "++id, expires_at",
+      api_cache: "&key, updated_at",
+      customers: "&uuid, updated_at, phone, name",
+      roles: "&uuid, updated_at, name",
+      users: "&uuid, updated_at, name,phone",
+      apartments: "&uuid, updated_at, apartment_code, usage_type, project_id, township_id, status",
+      employees: "&uuid, updated_at, last_name, first_name, biometric_user_id, status, salary_type, salary_currency_code, email, phone",
+      apartment_sales: "&uuid, updated_at, sale_date, status, apartment_id, customer_id",
+      installments: "&uuid, updated_at, due_date, status, apartment_sale_id, sale_uuid",
+      apartment_sale_financials: "&sale_uuid, updated_at, apartment_sale_id",
+      rentals: "&uuid, updated_at, status, apartment_id, tenant_id, rental_id, next_due_date",
+      rental_payments: "&uuid, updated_at, rental_id, due_date, status, payment_type, tenant_id, rental_uuid, bill_no, approved_at",
+      salary_advances: "&uuid, updated_at, employee_id, status, currency_code, amount, remaining_amount, created_at",
+      salary_advance_deductions: "&uuid, salary_payment_uuid, salary_advance_uuid, updated_at, created_at",
+      salary_payments: "&uuid, updated_at, employee_id, status, period, salary_currency_code, paid_at, account_id, payment_currency_code, created_at",
+      accounts: "&uuid, updated_at, name, account_type, currency, status",
+      account_transactions: "&uuid, updated_at, account_id, transaction_date, module, reference_type, status, currency_code",
+      expense_categories: "&uuid, updated_at, name, is_active",
+      expenses: "&uuid, updated_at, expense_date, expense_number, expense_category_uuid, payment_status, money_recipient",
+      receivable_payables: "&uuid, updated_at, due_date, entry_type, payment_status, person_company_name",
+      exchange_rates: "&uuid, updated_at, effective_date, is_active, base_currency, quote_currency",
+      employee_salary_histories: "&uuid, updated_at, employee_id, effective_from, source, created_at",
+      vendors: "&uuid, updated_at, name, email, status",
+      warehouses: "&uuid, updated_at, name, location, status",
+      materials: "&uuid, updated_at, name, material_type, status, supplier_id, quantity, reference_unit_price, min_stock_level, expiry_date",
+      company_assets: "&uuid, updated_at, asset_code, asset_name, asset_type, status, supplier_id, current_employee_id, current_project_id, current_warehouse_id",
+      projects: "&uuid, updated_at, name, status, start_date, end_date, project_manager_user_id",
+      townships: "&uuid, updated_at, project_id, code, status",
+      apartment_assignment_histories: "&uuid, updated_at, apartment_uuid, apartment_id, project_id, township_id, assigned_at",
+      material_requests: "&uuid, updated_at, request_no, status, warehouse_id, requested_by_user_id, project_id, requested_at",
+      purchase_requests: "&uuid, updated_at, request_no, request_type, status, warehouse_id, vendor_id, requested_by_user_id, project_id, requested_at, payment_processed_at, received_at",
+      asset_requests: "&uuid, updated_at, request_no, status, requested_by_employee_id, requested_asset_id, project_id, requested_at, assigned_date",
+      stock_movements: "&uuid, updated_at, movement_date, material_id, warehouse_id, project_id, movement_type, reference_type",
+      warehouse_material_stocks: "&uuid, updated_at, warehouse_id, material_id, warehouse_name, material_name",
+      project_material_stocks: "&uuid, updated_at, project_id, material_id, project_name, material_name",
+      system_documents: "id, updated_at, module, reference_id, reference_uuid, document_type, created_at",
+      document_types: "&uuid, updated_at, module, code, label, is_active",
+      crm_messages: "id, updated_at, customer_id, status, channel, created_at",
+      admin_notifications: "&id, updated_at, read_at, category, created_at",
+    });
+
+    this.version(31).stores({
+      sync_queue: "++id, created_at, entity, uuid, local_key",
+      pending_module_ops: "++id, created_at, module, action, target_id",
+      pending_attachments: "++id, created_at, entity, entity_uuid",
+      session: "++id, expires_at",
+      api_cache: "&key, updated_at",
+      customers: "&uuid, updated_at, phone, name",
+      roles: "&uuid, updated_at, name",
+      users: "&uuid, updated_at, name,phone",
+      apartments: "&uuid, updated_at, apartment_code, usage_type, project_id, township_id, status",
+      employees: "&uuid, updated_at, last_name, first_name, biometric_user_id, status, salary_type, salary_currency_code, email, phone",
+      apartment_sales: "&uuid, updated_at, sale_date, status, apartment_id, apartment_uuid, customer_id",
+      installments: "&uuid, updated_at, due_date, status, apartment_sale_id, sale_uuid",
+      apartment_sale_financials: "&sale_uuid, updated_at, apartment_sale_id",
+      rentals: "&uuid, updated_at, status, apartment_id, tenant_id, rental_id, next_due_date",
+      rental_payments: "&uuid, updated_at, rental_id, due_date, status, payment_type, tenant_id, rental_uuid, bill_no, approved_at",
+      salary_advances: "&uuid, updated_at, employee_id, status, currency_code, amount, remaining_amount, created_at",
+      salary_advance_deductions: "&uuid, salary_payment_uuid, salary_advance_uuid, updated_at, created_at",
+      salary_payments: "&uuid, updated_at, employee_id, status, period, salary_currency_code, paid_at, account_id, payment_currency_code, created_at",
+      accounts: "&uuid, updated_at, name, account_type, currency, status",
+      account_transactions: "&uuid, updated_at, account_id, transaction_date, module, reference_type, status, currency_code",
+      expense_categories: "&uuid, updated_at, name, is_active",
+      expenses: "&uuid, updated_at, expense_date, expense_number, expense_category_uuid, payment_status, money_recipient",
+      receivable_payables: "&uuid, updated_at, due_date, entry_type, payment_status, person_company_name",
+      exchange_rates: "&uuid, updated_at, effective_date, is_active, base_currency, quote_currency",
+      employee_salary_histories: "&uuid, updated_at, employee_id, effective_from, source, created_at",
+      vendors: "&uuid, updated_at, name, email, status",
+      warehouses: "&uuid, updated_at, name, location, status",
+      materials: "&uuid, updated_at, name, material_type, status, supplier_id, quantity, reference_unit_price, min_stock_level, expiry_date",
+      company_assets: "&uuid, updated_at, asset_code, asset_name, asset_type, status, supplier_id, current_employee_id, current_project_id, current_warehouse_id",
+      projects: "&uuid, updated_at, name, status, start_date, end_date, project_manager_user_id",
+      townships: "&uuid, updated_at, project_id, code, status",
+      apartment_assignment_histories: "&uuid, updated_at, apartment_uuid, apartment_id, project_id, township_id, assigned_at",
+      material_requests: "&uuid, updated_at, request_no, status, warehouse_id, requested_by_user_id, project_id, requested_at",
+      purchase_requests: "&uuid, updated_at, request_no, request_type, status, warehouse_id, vendor_id, requested_by_user_id, project_id, requested_at, payment_processed_at, received_at",
+      asset_requests: "&uuid, updated_at, request_no, status, requested_by_employee_id, requested_asset_id, project_id, requested_at, assigned_date",
+      stock_movements: "&uuid, updated_at, movement_date, material_id, warehouse_id, project_id, movement_type, reference_type",
+      warehouse_material_stocks: "&uuid, updated_at, warehouse_id, material_id, warehouse_name, material_name",
+      project_material_stocks: "&uuid, updated_at, project_id, material_id, project_name, material_name",
+      system_documents: "id, updated_at, module, reference_id, reference_uuid, document_type, created_at",
+      document_types: "&uuid, updated_at, module, code, label, is_active",
+      crm_messages: "id, updated_at, customer_id, status, channel, created_at",
+      admin_notifications: "&id, updated_at, read_at, category, created_at",
+    });
+
+    this.version(32).stores({
+      sync_queue: "++id, created_at, entity, uuid, local_key",
+      pending_module_ops: "++id, created_at, module, action, target_id",
+      pending_attachments: "++id, created_at, entity, entity_uuid",
+      session: "++id, expires_at",
+      api_cache: "&key, updated_at",
+      customers: "&uuid, updated_at, phone, name",
+      roles: "&uuid, updated_at, name",
+      users: "&uuid, updated_at, name,phone",
+      apartments: "&uuid, updated_at, apartment_code, usage_type, project_id, township_id, status, current_owner_sale_id, current_owner_customer_id",
+      employees: "&uuid, updated_at, last_name, first_name, biometric_user_id, status, salary_type, salary_currency_code, email, phone",
+      apartment_sales: "&uuid, updated_at, sale_date, status, apartment_id, apartment_uuid, customer_id, sale_kind, previous_sale_id, seller_customer_id, ownership_sequence",
+      installments: "&uuid, updated_at, due_date, status, apartment_sale_id, sale_uuid",
+      apartment_sale_financials: "&sale_uuid, updated_at, apartment_sale_id",
+      rentals: "&uuid, updated_at, status, apartment_id, tenant_id, rental_id, next_due_date",
+      rental_payments: "&uuid, updated_at, rental_id, due_date, status, payment_type, tenant_id, rental_uuid, bill_no, approved_at",
+      salary_advances: "&uuid, updated_at, employee_id, status, currency_code, amount, remaining_amount, created_at",
+      salary_advance_deductions: "&uuid, salary_payment_uuid, salary_advance_uuid, updated_at, created_at",
+      salary_payments: "&uuid, updated_at, employee_id, status, period, salary_currency_code, paid_at, account_id, payment_currency_code, created_at",
+      accounts: "&uuid, updated_at, name, account_type, currency, status",
+      account_transactions: "&uuid, updated_at, account_id, transaction_date, module, reference_type, status, currency_code",
+      expense_categories: "&uuid, updated_at, name, is_active",
+      expenses: "&uuid, updated_at, expense_date, expense_number, expense_category_uuid, payment_status, money_recipient",
+      receivable_payables: "&uuid, updated_at, due_date, entry_type, payment_status, person_company_name",
+      exchange_rates: "&uuid, updated_at, effective_date, is_active, base_currency, quote_currency",
+      employee_salary_histories: "&uuid, updated_at, employee_id, effective_from, source, created_at",
+      vendors: "&uuid, updated_at, name, email, status",
+      warehouses: "&uuid, updated_at, name, location, status",
+      materials: "&uuid, updated_at, name, material_type, status, supplier_id, quantity, reference_unit_price, min_stock_level, expiry_date",
+      company_assets: "&uuid, updated_at, asset_code, asset_name, asset_type, status, supplier_id, current_employee_id, current_project_id, current_warehouse_id",
+      projects: "&uuid, updated_at, name, status, start_date, end_date, project_manager_user_id",
+      townships: "&uuid, updated_at, project_id, code, status",
+      apartment_assignment_histories: "&uuid, updated_at, apartment_uuid, apartment_id, project_id, township_id, assigned_at",
+      material_requests: "&uuid, updated_at, request_no, status, warehouse_id, requested_by_user_id, project_id, requested_at",
+      purchase_requests: "&uuid, updated_at, request_no, request_type, status, warehouse_id, vendor_id, requested_by_user_id, project_id, requested_at, payment_processed_at, received_at",
+      asset_requests: "&uuid, updated_at, request_no, status, requested_by_employee_id, requested_asset_id, project_id, requested_at, assigned_date",
+      stock_movements: "&uuid, updated_at, movement_date, material_id, warehouse_id, project_id, movement_type, reference_type",
+      warehouse_material_stocks: "&uuid, updated_at, warehouse_id, material_id, warehouse_name, material_name",
+      project_material_stocks: "&uuid, updated_at, project_id, material_id, project_name, material_name",
+      system_documents: "id, updated_at, module, reference_id, reference_uuid, document_type, created_at",
+      document_types: "&uuid, updated_at, module, code, label, is_active",
+      crm_messages: "id, updated_at, customer_id, status, channel, created_at",
+      admin_notifications: "&id, updated_at, read_at, category, created_at",
+    });
+
+    this.version(33).stores({
+      sync_queue: "++id, created_at, entity, uuid, local_key",
+      pending_module_ops: "++id, created_at, module, action, target_id",
+      pending_attachments: "++id, created_at, entity, entity_uuid",
+      session: "++id, expires_at",
+      api_cache: "&key, updated_at",
+      customers: "&uuid, updated_at, phone, name",
+      roles: "&uuid, updated_at, name",
+      users: "&uuid, updated_at, name,phone",
+      apartments: "&uuid, updated_at, apartment_code, usage_type, project_id, township_id, status, current_owner_sale_id, current_owner_customer_id",
+      employees: "&uuid, updated_at, last_name, first_name, biometric_user_id, status, salary_type, salary_currency_code, email, phone",
+      apartment_sales: "&uuid, updated_at, sale_date, status, apartment_id, apartment_uuid, customer_id, sale_kind, previous_sale_id, seller_customer_id, ownership_sequence",
+      installments: "&uuid, updated_at, due_date, status, apartment_sale_id, sale_uuid",
+      apartment_sale_financials: "&sale_uuid, updated_at, apartment_sale_id",
+      rentals: "&uuid, updated_at, status, apartment_id, tenant_id, rental_id, next_due_date",
+      rental_payments: "&uuid, updated_at, rental_id, due_date, status, payment_type, tenant_id, rental_uuid, bill_no, approved_at",
+      salary_advances: "&uuid, updated_at, employee_id, status, currency_code, amount, remaining_amount, created_at",
+      salary_advance_deductions: "&uuid, salary_payment_uuid, salary_advance_uuid, updated_at, created_at",
+      salary_payments: "&uuid, updated_at, employee_id, status, period, salary_currency_code, paid_at, account_id, payment_currency_code, created_at",
+      accounts: "&uuid, updated_at, name, account_type, currency, status",
+      account_transactions: "&uuid, updated_at, account_id, transaction_date, module, reference_type, status, currency_code",
+      expense_categories: "&uuid, updated_at, name, is_active",
+      expenses: "&uuid, updated_at, expense_date, expense_number, expense_category_uuid, payment_status, money_recipient",
+      receivable_payables: "&uuid, updated_at, due_date, entry_type, payment_status, person_company_name",
+      exchange_rates: "&uuid, updated_at, effective_date, is_active, base_currency, quote_currency",
+      employee_salary_histories: "&uuid, updated_at, employee_id, effective_from, source, created_at",
+      vendors: "&uuid, updated_at, name, partner_type, email, status",
+      project_contracts: "&uuid, updated_at, contract_number, project_id, township_id, apartment_id, contractor_id, contractor_name, status, contract_role, start_date",
+      project_contract_payments: "&uuid, updated_at, contract_uuid, payment_number, project_id, account_id, payment_date, status",
+      warehouses: "&uuid, updated_at, name, location, status",
+      materials: "&uuid, updated_at, name, material_type, status, supplier_id, quantity, reference_unit_price, min_stock_level, expiry_date",
+      company_assets: "&uuid, updated_at, asset_code, asset_name, asset_type, status, supplier_id, current_employee_id, current_project_id, current_warehouse_id",
+      projects: "&uuid, updated_at, name, status, start_date, end_date, project_manager_user_id",
+      townships: "&uuid, updated_at, project_id, code, status",
+      apartment_assignment_histories: "&uuid, updated_at, apartment_uuid, apartment_id, project_id, township_id, assigned_at",
+      material_requests: "&uuid, updated_at, request_no, status, warehouse_id, requested_by_user_id, project_id, requested_at",
+      purchase_requests: "&uuid, updated_at, request_no, request_type, status, warehouse_id, vendor_id, requested_by_user_id, project_id, requested_at, payment_processed_at, received_at",
+      asset_requests: "&uuid, updated_at, request_no, status, requested_by_employee_id, requested_asset_id, project_id, requested_at, assigned_date",
+      stock_movements: "&uuid, updated_at, movement_date, material_id, warehouse_id, project_id, movement_type, reference_type",
+      warehouse_material_stocks: "&uuid, updated_at, warehouse_id, material_id, warehouse_name, material_name",
+      project_material_stocks: "&uuid, updated_at, project_id, material_id, project_name, material_name",
+      system_documents: "id, updated_at, module, reference_id, reference_uuid, document_type, created_at",
+      document_types: "&uuid, updated_at, module, code, label, is_active",
+      crm_messages: "id, updated_at, customer_id, status, channel, created_at",
+      admin_notifications: "&id, updated_at, read_at, category, created_at",
+    });
+
+    this.version(34).stores({
+      sync_queue: "++id, created_at, entity, uuid, local_key",
+      pending_module_ops: "++id, created_at, module, action, target_id",
+      pending_attachments: "++id, created_at, entity, entity_uuid",
+      session: "++id, expires_at",
+      api_cache: "&key, updated_at",
+      customers: "&uuid, updated_at, phone, name",
+      roles: "&uuid, updated_at, name",
+      users: "&uuid, updated_at, name,phone",
+      apartments: "&uuid, updated_at, apartment_code, usage_type, project_id, township_id, status, current_owner_sale_id, current_owner_customer_id",
+      employees: "&uuid, updated_at, last_name, first_name, biometric_user_id, status, salary_type, salary_currency_code, email, phone",
+      apartment_sales: "&uuid, updated_at, sale_date, status, apartment_id, apartment_uuid, customer_id, sale_kind, previous_sale_id, seller_customer_id, ownership_sequence",
+      installments: "&uuid, updated_at, due_date, status, apartment_sale_id, sale_uuid",
+      apartment_sale_financials: "&sale_uuid, updated_at, apartment_sale_id",
+      rentals: "&uuid, updated_at, status, apartment_id, tenant_id, rental_id, next_due_date",
+      rental_payments: "&uuid, updated_at, rental_id, due_date, status, payment_type, tenant_id, rental_uuid, bill_no, approved_at",
+      salary_advances: "&uuid, updated_at, employee_id, status, currency_code, amount, remaining_amount, created_at",
+      salary_advance_deductions: "&uuid, salary_payment_uuid, salary_advance_uuid, updated_at, created_at",
+      salary_payments: "&uuid, updated_at, employee_id, status, period, salary_currency_code, paid_at, account_id, payment_currency_code, created_at",
+      accounts: "&uuid, updated_at, name, account_type, currency, status",
+      account_transactions: "&uuid, updated_at, account_id, transaction_date, module, reference_type, status, currency_code",
+      expense_categories: "&uuid, updated_at, name, is_active",
+      expenses: "&uuid, updated_at, expense_date, expense_number, expense_category_uuid, payment_status, money_recipient",
+      receivable_payables: "&uuid, updated_at, due_date, entry_type, payment_status, person_company_name",
+      exchange_rates: "&uuid, updated_at, effective_date, is_active, base_currency, quote_currency",
+      employee_salary_histories: "&uuid, updated_at, employee_id, effective_from, source, created_at",
+      vendors: "&uuid, updated_at, name, partner_type, email, status",
+      project_contracts: "&uuid, updated_at, contract_number, project_id, township_id, apartment_id, contractor_id, contractor_name, status, contract_role, start_date",
+      project_contract_payments: "&uuid, updated_at, contract_uuid, payment_number, project_id, account_id, payment_date, status",
+      warehouses: "&uuid, updated_at, name, location, status",
+      materials: "&uuid, updated_at, name, material_type, status, supplier_id, quantity, reference_unit_price, min_stock_level, expiry_date",
+      company_assets: "&uuid, updated_at, asset_code, asset_name, asset_type, status, supplier_id, current_employee_id, current_project_id, current_warehouse_id",
+      projects: "&uuid, updated_at, name, status, start_date, end_date, project_manager_user_id",
+      townships: "&uuid, updated_at, project_id, code, status",
+      apartment_assignment_histories: "&uuid, updated_at, apartment_uuid, apartment_id, project_id, township_id, assigned_at",
+      material_requests: "&uuid, updated_at, request_no, status, warehouse_id, requested_by_user_id, project_id, requested_at",
+      purchase_requests: "&uuid, updated_at, request_no, request_type, status, warehouse_id, vendor_id, requested_by_user_id, project_id, requested_at, payment_processed_at, received_at",
+      asset_requests: "&uuid, updated_at, request_no, status, requested_by_employee_id, requested_asset_id, project_id, requested_at, assigned_date",
+      stock_movements: "&uuid, updated_at, movement_date, material_id, warehouse_id, project_id, movement_type, reference_type",
+      warehouse_material_stocks: "&uuid, updated_at, warehouse_id, material_id, warehouse_name, material_name",
+      project_material_stocks: "&uuid, updated_at, project_id, material_id, project_name, material_name",
+      system_documents: "id, updated_at, module, reference_id, reference_uuid, document_type, created_at",
+      document_types: "&uuid, updated_at, module, code, label, is_active",
+      crm_messages: "id, updated_at, customer_id, status, channel, created_at",
+      admin_notifications: "&id, updated_at, read_at, category, created_at",
+    });
+
     this.sync_queue = this.table("sync_queue");
     this.pending_module_ops = this.table("pending_module_ops");
     this.pending_attachments = this.table("pending_attachments");
@@ -1678,13 +2144,20 @@ export class LocalDB extends Dexie {
     this.salary_payments = this.table("salary_payments");
     this.accounts = this.table("accounts");
     this.account_transactions = this.table("account_transactions");
+    this.expense_categories = this.table("expense_categories");
+    this.expenses = this.table("expenses");
+    this.receivable_payables = this.table("receivable_payables");
     this.exchange_rates = this.table("exchange_rates");
     this.employee_salary_histories = this.table("employee_salary_histories");
     this.vendors = this.table("vendors");
+    this.project_contracts = this.table("project_contracts");
+    this.project_contract_payments = this.table("project_contract_payments");
     this.warehouses = this.table("warehouses");
     this.materials = this.table("materials");
     this.company_assets = this.table("company_assets");
     this.projects = this.table("projects");
+    this.townships = this.table("townships");
+    this.apartment_assignment_histories = this.table("apartment_assignment_histories");
     this.material_requests = this.table("material_requests");
     this.purchase_requests = this.table("purchase_requests");
     this.asset_requests = this.table("asset_requests");

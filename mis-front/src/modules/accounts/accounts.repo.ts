@@ -258,6 +258,38 @@ function matchesTransactionSearch(row: AccountTransactionRow, query: string): bo
   ].some((value) => String(value ?? "").toLowerCase().includes(query));
 }
 
+function isLocalTransactionPreview(row: AccountTransactionRow): boolean {
+  return Boolean((row.metadata as { local_preview?: unknown } | null | undefined)?.local_preview);
+}
+
+async function localTransactionPreviewDeltas(): Promise<Map<number, number>> {
+  const rows = await db.account_transactions.filter(isLocalTransactionPreview).toArray();
+  const deltas = new Map<number, number>();
+
+  for (const row of rows) {
+    const accountId = toId(row.account_id);
+    if (accountId <= 0) continue;
+    const signedAmount = row.direction === "out" ? -toMoney(row.amount) : toMoney(row.amount);
+    deltas.set(accountId, toMoney((deltas.get(accountId) ?? 0) + signedAmount));
+  }
+
+  return deltas;
+}
+
+function withLocalPreviewBalances(rows: AccountRow[], deltas: Map<number, number>): AccountRow[] {
+  if (deltas.size === 0) return rows;
+
+  return rows.map((row) => {
+    const accountId = toId(row.id);
+    const delta = accountId > 0 ? deltas.get(accountId) ?? 0 : 0;
+    if (delta === 0) return row;
+    return {
+      ...row,
+      current_balance: toMoney(Number(row.current_balance ?? 0) + delta),
+    };
+  });
+}
+
 function parsePayload(payload: unknown): { list: Obj[]; hasMore: boolean; serverTime: string } {
   if (Array.isArray(payload)) {
     return { list: payload.map(obj), hasMore: false, serverTime: nowIso() };
@@ -362,17 +394,18 @@ export async function accountsListLocal(query: AccountLocalQuery = {}): Promise<
   const pageSize = Math.min(MAX_PAGE_SIZE, Math.max(1, query.pageSize ?? DEFAULT_PAGE_SIZE));
   const offset = (page - 1) * pageSize;
   const search = (query.q ?? "").trim().toLowerCase();
+  const previewDeltas = await localTransactionPreviewDeltas();
 
   if (!search) {
     const total = await db.accounts.count();
     const items = await db.accounts.orderBy("updated_at").reverse().offset(offset).limit(pageSize).toArray();
-    return { items, page, pageSize, total, hasMore: offset + items.length < total };
+    return { items: withLocalPreviewBalances(items, previewDeltas), page, pageSize, total, hasMore: offset + items.length < total };
   }
 
   const collection = db.accounts.orderBy("updated_at").reverse().filter((row) => matchesAccountSearch(row, search));
   const total = await collection.count();
   const items = await collection.offset(offset).limit(pageSize).toArray();
-  return { items, page, pageSize, total, hasMore: offset + items.length < total };
+  return { items: withLocalPreviewBalances(items, previewDeltas), page, pageSize, total, hasMore: offset + items.length < total };
 }
 
 export async function accountTransactionsListLocal(
@@ -516,6 +549,15 @@ export async function accountTransactionsPullToLocal(): Promise<{ pulled: number
       .filter((row) => row.uuid && row.account_id > 0);
 
     if (rows.length) {
+      const remoteReferenceUuids = new Set(rows.map((row) => row.reference_uuid).filter(Boolean));
+      if (remoteReferenceUuids.size > 0) {
+        const previewsToDelete = (await db.account_transactions.filter(isLocalTransactionPreview).toArray())
+          .filter((row) => row.reference_uuid && remoteReferenceUuids.has(row.reference_uuid))
+          .map((row) => row.uuid);
+        if (previewsToDelete.length) {
+          await db.account_transactions.bulkDelete(previewsToDelete);
+        }
+      }
       await db.account_transactions.bulkPut(rows);
       pulled += rows.length;
     }

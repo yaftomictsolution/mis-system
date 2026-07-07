@@ -2,8 +2,8 @@ import type { LucideIcon } from "lucide-react";
 import {
   ArrowLeftRight,
   BadgeDollarSign,
-  BarChart3,
   Boxes,
+  BriefcaseBusiness,
   Building2,
   CalendarCheck,
   ClipboardList,
@@ -29,6 +29,7 @@ export type ReportDefinition = {
   icon: LucideIcon;
   permission?: PermissionRequirement;
   role?: RoleRequirement;
+  hideForRole?: RoleRequirement;
   accentFrom: string;
   accentTo: string;
 };
@@ -38,7 +39,7 @@ export const REPORT_DEFINITIONS: ReportDefinition[] = [
     key: "apartments",
     label: "Apartment Reports",
     description: "Availability, block summaries, and apartment status tracking.",
-    path: "/reports/apartments",
+    path: "/reports/apartments", 
     icon: Building2,
     permission: "apartments.view",
     accentFrom: "#0f766e",
@@ -117,7 +118,7 @@ export const REPORT_DEFINITIONS: ReportDefinition[] = [
   {
     key: "accounts",
     label: "Account Reports",
-    description: "Account balances, inflow-outflow activity, and transaction history.",
+    description: "Account balances, inflow-outflow activity, transaction history, and expense-aware profitability.",
     path: "/reports/accounts",
     icon: BadgeDollarSign,
     permission: "accounts.view",
@@ -133,6 +134,16 @@ export const REPORT_DEFINITIONS: ReportDefinition[] = [
     permission: ["projects.view", "inventory.request"],
     accentFrom: "#4f46e5",
     accentTo: "#a78bfa",
+  },
+  {
+    key: "project-contracts",
+    label: "Project Contract Reports",
+    description: "Contractor and subcontractor values, payments, payables, and project cost visibility.",
+    path: "/reports/project-contracts",
+    icon: BriefcaseBusiness,
+    permission: ["projects.view", "accounts.view"],
+    accentFrom: "#92400e",
+    accentTo: "#f59e0b",
   },
   {
     key: "inventory",
@@ -180,7 +191,7 @@ export const REPORT_DEFINITIONS: ReportDefinition[] = [
     description: "Rental contracts, approval queue, and occupancy progress.",
     path: "/reports/rentals",
     icon: KeyRound,
-    permission: "apartments.view",
+    permission: ["rentals.view", "apartments.view"],
     accentFrom: "#0f766e",
     accentTo: "#22c55e",
   },
@@ -190,7 +201,7 @@ export const REPORT_DEFINITIONS: ReportDefinition[] = [
     description: "Bills, collections, outstanding rent, and payment status.",
     path: "/reports/rental-payments",
     icon: ArrowLeftRight,
-    permission: ["installments.pay", "sales.approve", "accounts.view", "apartments.view"],
+    permission: ["rental_payments.view", "rental_payments.process", "installments.pay", "sales.approve", "accounts.view", "apartments.view"],
     role: ["Admin", "Accountant", "Finance", "FinanceManager", "Finance Manager"],
     accentFrom: "#0369a1",
     accentTo: "#22d3ee",

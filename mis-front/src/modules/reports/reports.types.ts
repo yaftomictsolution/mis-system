@@ -9,6 +9,7 @@ export type ReportKey =
   | "payroll"
   | "accounts"
   | "projects"
+  | "project-contracts"
   | "inventory"
   | "material-requests"
   | "purchase-requests"
@@ -106,6 +107,7 @@ export function isReportKey(value: string): value is ReportKey {
     "payroll",
     "accounts",
     "projects",
+    "project-contracts",
     "inventory",
     "material-requests",
     "purchase-requests",

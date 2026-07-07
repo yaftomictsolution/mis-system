@@ -5,6 +5,8 @@ use Illuminate\Foundation\Application;
 use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
+use Illuminate\Auth\AuthenticationException;
+use Illuminate\Http\Request;
 
 return Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
@@ -18,8 +20,13 @@ return Application::configure(basePath: dirname(__DIR__))
             'internal.user.only' => RestrictCustomerInternalApiAccess::class,
         ]);
 
-        // This app uses bearer-token API auth rather than web login redirects.
-        $middleware->redirectGuestsTo(static fn () => null);
+        $middleware->redirectGuestsTo(function (Request $request): ?string {
+            if ($request->is('api/*') || $request->expectsJson()) {
+                return null;
+            }
+
+            return rtrim((string) env('APP_FRONTEND_URL', 'https://app.yaftom.com'), '/') . '/login';
+        });
     })
     ->withSchedule(function (Schedule $schedule): void {
         $days = max(1, (int) env('CRM_REMINDER_DAYS_BEFORE_DUE', 10));
@@ -31,7 +38,13 @@ return Application::configure(basePath: dirname(__DIR__))
             ->withoutOverlapping();
     })
     ->withExceptions(function (Exceptions $exceptions): void {
-        $exceptions->shouldRenderJsonWhen(
-            static fn ($request, Throwable $exception): bool => $request->is('api/*') || $request->expectsJson()
-        );
+        $exceptions->render(function (AuthenticationException $exception, Request $request) {
+            if ($request->is('api/*') || $request->expectsJson()) {
+                return response()->json([
+                    'message' => 'Unauthenticated.',
+                ], 401);
+            }
+
+            return null;
+        });
     })->create();

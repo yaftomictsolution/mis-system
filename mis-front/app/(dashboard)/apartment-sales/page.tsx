@@ -7,7 +7,7 @@ import RequirePermission from "@/components/auth/RequirePermission";
 import { PageHeader } from "@/components/ui/PageHeader";
 import ApartmentSaleForm from "@/components/apartment-sales/ApartmentSaleForm";
 import ApartmentSalesPageContent from "@/components/apartment-sales/ApartmentSalesPageContent";
-import type { ApartmentRow, CustomerRow } from "@/db/localDB";
+import type { ApartmentRow, ApartmentSaleRow, CustomerRow } from "@/db/localDB";
 import {
   createEmptyApartmentSaleForm,
   type ApartmentSaleFormData,
@@ -18,7 +18,11 @@ import {
   normalizeCustomDates,
   normalizeFrequency,
 } from "@/components/apartment-sales/apartment-sale.page-helpers";
-import { apartmentSaleCreate, apartmentSaleListLocal } from "@/modules/apartment-sales/apartment-sales.repo";
+import {
+  apartmentSaleCreate,
+  apartmentSaleListLocal,
+  apartmentSalePullToLocal,
+} from "@/modules/apartment-sales/apartment-sales.repo";
 import { apartmentsListLocal, apartmentsPullToLocal } from "@/modules/apartments/apartments.repo";
 import { customersListLocal, customersPullToLocal } from "@/modules/customers/customers.repo";
 import { notifyError, notifyInfo, notifySuccess } from "@/lib/notify";
@@ -27,11 +31,59 @@ import {
   documentTypeOptionsLocal,
   documentTypesPullToLocal,
 } from "@/modules/document-types/document-types.repo";
-import { documentUpload, type DocumentTypeOption } from "@/modules/documents/documents.repo";
+import {
+  documentUpload,
+  getDefaultDocumentTypeOptions,
+  type DocumentTypeOption,
+} from "@/modules/documents/documents.repo";
 import type { RootState } from "@/store/store";
+import { useLanguage } from "../../context/LanguageContext";
+
+function buildCurrentOwnerSaleMap(apartments: ApartmentRow[], sales: ApartmentSaleRow[]): Map<number, ApartmentSaleRow> {
+  const map = new Map<number, ApartmentSaleRow>();
+
+  for (const apartment of apartments) {
+    const apartmentId = Number(apartment.id ?? 0);
+    if (apartmentId <= 0) continue;
+
+    const ownerFromApartment = sales.find((sale) => {
+      if (String(apartment.current_owner_sale_uuid ?? "").trim()) {
+        return String(sale.uuid ?? "").trim() === String(apartment.current_owner_sale_uuid ?? "").trim();
+      }
+      if (Number(apartment.current_owner_sale_id ?? 0) > 0) {
+        return Number(sale.id ?? 0) === Number(apartment.current_owner_sale_id ?? 0);
+      }
+      return false;
+    });
+
+    if (ownerFromApartment) {
+      map.set(apartmentId, ownerFromApartment);
+      continue;
+    }
+
+    const latestIssuedSale = sales
+      .filter(
+        (sale) =>
+          Number(sale.apartment_id ?? 0) === apartmentId &&
+          String(sale.deed_status ?? "").trim().toLowerCase() === "issued" &&
+          !["cancelled", "terminated", "defaulted"].includes(String(sale.status ?? "").trim().toLowerCase())
+      )
+      .sort((left, right) => {
+        const rightTs = Number(right.ownership_started_at ?? right.deed_issued_at ?? right.updated_at ?? 0);
+        const leftTs = Number(left.ownership_started_at ?? left.deed_issued_at ?? left.updated_at ?? 0);
+        return rightTs - leftTs;
+      })[0];
+
+    if (latestIssuedSale) {
+      map.set(apartmentId, latestIssuedSale);
+    }
+  }
+
+  return map;
+}
 
 export default function ApartmentSalesPage() {
-  
+  const { tr } = useLanguage();
   const perms = useSelector((s: RootState) => s.auth.user?.permissions ?? []);
   const canManageSales = useMemo(() => perms.includes("sales.create"), [perms]);
   const readOnly = !canManageSales;
@@ -43,6 +95,7 @@ export default function ApartmentSalesPage() {
 
   const [customers, setCustomers] = useState<CustomerRow[]>([]);
   const [apartments, setApartments] = useState<ApartmentRow[]>([]);
+  const [sales, setSales] = useState<ApartmentSaleRow[]>([]);
   const [saleDocumentTypes, setSaleDocumentTypes] = useState<DocumentTypeOption[]>([]);
   const [selectedSaleDocumentType, setSelectedSaleDocumentType] = useState("");
   const [saleFiles, setSaleFiles] = useState<File[]>([]);
@@ -104,9 +157,21 @@ export default function ApartmentSalesPage() {
     return countByCustomer;
   }, []);
 
+  const loadAllSales = useCallback(async (): Promise<ApartmentSaleRow[]> => {
+    let page = 1;
+    const all: ApartmentSaleRow[] = [];
+    while (true) {
+      const local = await apartmentSaleListLocal({ page, pageSize: LOOKUP_PAGE_SIZE });
+      all.push(...local.items);
+      if (!local.hasMore) break;
+      page += 1;
+    }
+    return all;
+  }, []);
+
   const loadSaleDocumentTypes = useCallback(async (): Promise<DocumentTypeOption[]> => {
     const local = await documentTypeOptionsLocal("apartment_sale");
-    return local;
+    return local.length > 0 ? local : getDefaultDocumentTypeOptions("apartment_sale");
   }, []);
 
   const refreshSaleDocumentTypes = useCallback(async (showLoader = true) => {
@@ -125,8 +190,11 @@ export default function ApartmentSalesPage() {
       }
 
       const fresh = await loadSaleDocumentTypes();
-      setSaleDocumentTypes(fresh);
-      setSelectedSaleDocumentType((current) => (fresh.some((item) => item.value === current) ? current : fresh[0]?.value ?? ""));
+      const resolved = fresh.length > 0 ? fresh : getDefaultDocumentTypeOptions("apartment_sale");
+      setSaleDocumentTypes(resolved);
+      setSelectedSaleDocumentType((current) =>
+        resolved.some((item) => item.value === current) ? current : resolved[0]?.value ?? ""
+      );
     } finally {
       if (showLoader) setLoadingSaleDocumentTypes(false);
     }
@@ -134,35 +202,41 @@ export default function ApartmentSalesPage() {
 
   // Refreshes create lookups from local and online pull.
   const refreshLookups = useCallback(async () => {
-    const [localCustomers, localApartments, localAssignedCount] = await Promise.all([
+    const [localCustomers, localApartments, localAssignedCount, localSales] = await Promise.all([
       loadAllCustomers(),
       loadAllApartments(),
       loadCustomerAssignedCount(),
+      loadAllSales(),
     ]);
     setCustomers(localCustomers);
     setApartments(localApartments);
     setCustomerAssignedCountById(localAssignedCount);
+    setSales(localSales);
 
     try {
-      const [customersPull, apartmentsPull] = await Promise.all([
+      const [customersPull, apartmentsPull, salesPull] = await Promise.all([
         customersPullToLocal(),
         apartmentsPullToLocal(),
+        apartmentSalePullToLocal(),
       ]);
       const pulledAny =
         (customersPull?.pulled ?? 0) > 0 ||
-        (apartmentsPull?.pulled ?? 0) > 0;
+        (apartmentsPull?.pulled ?? 0) > 0 ||
+        (salesPull?.pulled ?? 0) > 0;
       if (pulledAny) {
-        const [freshCustomers, freshApartments, freshAssignedCount] = await Promise.all([
+        const [freshCustomers, freshApartments, freshAssignedCount, freshSales] = await Promise.all([
           loadAllCustomers(),
           loadAllApartments(),
           loadCustomerAssignedCount(),
+          loadAllSales(),
         ]);
         setCustomers(freshCustomers);
         setApartments(freshApartments);
         setCustomerAssignedCountById(freshAssignedCount);
+        setSales(freshSales);
       }
     } catch {}
-  }, [loadAllApartments, loadAllCustomers, loadCustomerAssignedCount]);
+  }, [loadAllApartments, loadAllCustomers, loadAllSales, loadCustomerAssignedCount]);
 
   // Initial bootstrap for create form lookups.
   useEffect(() => {
@@ -196,16 +270,51 @@ export default function ApartmentSalesPage() {
         .filter((item) => typeof item.id === "number" && item.id > 0)
         .map((item) => ({
           value: String(item.id),
-          label: `${item.name} - Assigned: ${customerAssignedCountById.get(item.id ?? 0) ?? 0}`,
+          label: `${item.name} - ${tr("Assigned")}: ${customerAssignedCountById.get(item.id ?? 0) ?? 0}`,
         }))
         .sort((a, b) => a.label.localeCompare(b.label)),
-    [customerAssignedCountById, customers]
+    [customerAssignedCountById, customers, tr]
+  );
+
+  const customerNameById = useMemo(() => {
+    const map = new Map<number, string>();
+    for (const customer of customers) {
+      const customerId = Number(customer.id ?? 0);
+      if (customerId > 0) {
+        map.set(customerId, customer.name);
+      }
+    }
+    return map;
+  }, [customers]);
+
+  const currentOwnerSaleByApartmentId = useMemo(
+    () => buildCurrentOwnerSaleMap(apartments, sales),
+    [apartments, sales]
   );
 
   // Apartment dropdown options (available units only) for create form.
   const apartmentOptions = useMemo(
-    () =>
-      apartments
+    () => {
+      if (form.sale_kind === "resale") {
+        return apartments
+          .filter((item) => typeof item.id === "number" && item.id > 0 && currentOwnerSaleByApartmentId.has(item.id))
+          .map((item) => {
+            const currentOwnerSale = currentOwnerSaleByApartmentId.get(item.id);
+            const ownerName =
+              item.current_owner_customer_name ||
+              customerNameById.get(Number(currentOwnerSale?.customer_id ?? 0)) ||
+              currentOwnerSale?.seller_customer_name ||
+              tr("Current owner");
+
+            return {
+              value: String(item.id),
+              label: `${item.apartment_code} - ${tr("Unit")} ${item.unit_number} - ${tr("Current owner")}: ${ownerName}`,
+            };
+          })
+          .sort((a, b) => a.label.localeCompare(b.label));
+      }
+
+      return apartments
         .filter((item) => {
           if (typeof item.id !== "number" || item.id <= 0) return false;
           const status = String(item.status ?? "").trim().toLowerCase();
@@ -215,8 +324,9 @@ export default function ApartmentSalesPage() {
           value: String(item.id),
           label: `${item.apartment_code} - Unit ${item.unit_number}`,
         }))
-        .sort((a, b) => a.label.localeCompare(b.label)),
-    [apartments]
+        .sort((a, b) => a.label.localeCompare(b.label));
+    },
+    [apartments, currentOwnerSaleByApartmentId, customerNameById, form.sale_kind]
   );
 
   // Auto-fills total price when apartment selection changes.
@@ -224,19 +334,47 @@ export default function ApartmentSalesPage() {
     (apartmentId: string) => {
       setForm((prev) => {
         const selected = apartments.find((item) => String(item.id) === apartmentId);
+        const currentOwnerSale = selected?.id ? currentOwnerSaleByApartmentId.get(selected.id) : undefined;
         const totalPrice =
           selected && typeof selected.total_price === "number" && Number.isFinite(selected.total_price)
             ? selected.total_price
-            : null;
+            : currentOwnerSale && Number.isFinite(Number(currentOwnerSale.total_price))
+              ? Number(currentOwnerSale.total_price)
+              : null;
 
         return {
           ...prev,
           apartment_id: apartmentId,
+          previous_sale_id: prev.sale_kind === "resale" ? String(currentOwnerSale?.id ?? "") : "",
+          previous_sale_uuid: prev.sale_kind === "resale" ? String(currentOwnerSale?.uuid ?? "") : "",
+          previous_sale_sale_id: prev.sale_kind === "resale" ? String(currentOwnerSale?.sale_id ?? "") : "",
+          seller_customer_id:
+            prev.sale_kind === "resale" ? String(currentOwnerSale?.customer_id ?? selected?.current_owner_customer_id ?? "") : "",
+          seller_customer_uuid:
+            prev.sale_kind === "resale"
+              ? String(selected?.current_owner_customer_uuid ?? "")
+              : "",
+          seller_customer_name:
+            prev.sale_kind === "resale"
+              ? String(
+                  selected?.current_owner_customer_name ||
+                    customerNameById.get(Number(currentOwnerSale?.customer_id ?? 0)) ||
+                    ""
+                )
+              : "",
+          ownership_sequence:
+            prev.sale_kind === "resale"
+              ? String(
+                  Number(selected?.current_owner_ownership_sequence ?? currentOwnerSale?.ownership_sequence ?? 0) > 0
+                    ? Number(selected?.current_owner_ownership_sequence ?? currentOwnerSale?.ownership_sequence ?? 0) + 1
+                    : 2
+                )
+              : "",
           total_price: totalPrice !== null ? String(totalPrice) : prev.total_price,
         };
       });
     },
-    [apartments]
+    [apartments, currentOwnerSaleByApartmentId, customerNameById]
   );
 
   // Resets create form state.
@@ -251,10 +389,19 @@ export default function ApartmentSalesPage() {
   }, [saleDocumentTypes]);
 
   const handleSaleDocumentUploads = useCallback(
-    async (sale: { id?: number; uuid: string; sale_id?: string }): Promise<void> => {
+    async (
+      sale: { id?: number; uuid: string; sale_id?: string },
+      documentTypeOverride?: string
+    ): Promise<void> => {
       if (saleFiles.length === 0) return;
 
-      const selectedTypeLabel = saleDocumentTypes.find((item) => item.value === selectedSaleDocumentType)?.label;
+      const resolvedDocumentType =
+        documentTypeOverride ||
+        selectedSaleDocumentType ||
+        saleDocumentTypes[0]?.value ||
+        getDefaultDocumentTypeOptions("apartment_sale")[0]?.value ||
+        "";
+      const selectedTypeLabel = saleDocumentTypes.find((item) => item.value === resolvedDocumentType)?.label;
       const referenceId = typeof sale.id === "number" && sale.id > 0 ? sale.id : undefined;
       const referenceLabel = sale.sale_id?.trim()
         ? `${sale.sale_id} - ${referenceId ? "Apartment Sale" : "Awaiting sale sync"}`
@@ -265,7 +412,7 @@ export default function ApartmentSalesPage() {
         saleFiles.map((file) =>
           documentUpload({
             module: "apartment_sale",
-            documentType: selectedSaleDocumentType,
+            documentType: resolvedDocumentType,
             documentTypeLabel: selectedTypeLabel,
             referenceId,
             referenceUuid: sale.uuid,
@@ -284,24 +431,26 @@ export default function ApartmentSalesPage() {
       if (succeeded > 0) {
         notifySuccess(
           offlineSaved === succeeded
-            ? `${succeeded} sale document${succeeded === 1 ? "" : "s"} saved offline. They will sync when online.`
-            : `${succeeded} sale document${succeeded === 1 ? "" : "s"} attached successfully.`
+            ? tr(`${succeeded} sale document${succeeded === 1 ? "" : "s"} saved offline. They will sync when online.`)
+            : tr(`${succeeded} sale document${succeeded === 1 ? "" : "s"} attached successfully.`)
         );
       }
 
       if (failed > 0) {
         notifyInfo(
-          `Sale created, but ${failed} attachment${failed === 1 ? "" : "s"} could not be uploaded. You can add them later from Documents.`
+          tr(
+            `Sale created, but ${failed} attachment${failed === 1 ? "" : "s"} could not be uploaded. You can add them later from Documents.`
+          )
         );
       }
     },
-    [saleDocumentTypes, saleFiles, selectedSaleDocumentType]
+    [saleDocumentTypes, saleFiles, selectedSaleDocumentType, tr]
   );
 
   // Validates and creates a new sale from page-level create form.
   const handleCreateSale = useCallback(async () => {
     if (readOnly) {
-      notifyError("Read-only access. You do not have permission to create sales.");
+      notifyError(tr("Read-only access. You do not have permission to create sales."));
       return;
     }
     if (saving) return;
@@ -312,23 +461,29 @@ export default function ApartmentSalesPage() {
     const discount = Number(form.discount || 0);
 
     if (!Number.isFinite(apartmentId) || apartmentId <= 0) {
-      setFormError("Please select an apartment.");
+      setFormError(tr("Please select an apartment."));
       return;
     }
     if (!Number.isFinite(customerId) || customerId <= 0) {
-      setFormError("Please select a customer.");
+      setFormError(tr("Please select a customer."));
       return;
     }
     if (!Number.isFinite(totalPrice) || totalPrice <= 0) {
-      setFormError("Total price must be greater than 0.");
+      setFormError(tr("Total price must be greater than 0."));
       return;
     }
     if (!Number.isFinite(discount) || discount < 0 || discount > totalPrice) {
-      setFormError("Discount must be between 0 and total price.");
+      setFormError(tr("Discount must be between 0 and total price."));
       return;
     }
-    if (saleFiles.length > 0 && !selectedSaleDocumentType) {
-      setFormError("Please choose a document type for the sale attachments.");
+    const resolvedSaleDocumentType =
+      selectedSaleDocumentType ||
+      saleDocumentTypes[0]?.value ||
+      getDefaultDocumentTypeOptions("apartment_sale")[0]?.value ||
+      "";
+
+    if (saleFiles.length > 0 && !resolvedSaleDocumentType) {
+      setFormError(tr("Please choose a document type for the sale attachments."));
       return;
     }
 
@@ -351,7 +506,7 @@ export default function ApartmentSalesPage() {
             .filter((item) => item.due_date && Number.isFinite(item.amount) && item.amount > 0);
 
           if (!customDates.length) {
-            setFormError("Custom dates must include at least one valid installment row.");
+            setFormError(tr("Custom dates must include at least one valid installment row."));
             return;
           }
 
@@ -360,11 +515,11 @@ export default function ApartmentSalesPage() {
         } else {
           const installmentCount = Number(form.installment_count);
           if (!Number.isFinite(installmentCount) || installmentCount <= 0) {
-            setFormError("Installment count must be greater than 0.");
+            setFormError(tr("Installment count must be greater than 0."));
             return;
           }
           if (!form.first_due_date.trim()) {
-            setFormError("First due date is required for installment plans.");
+            setFormError(tr("First due date is required for installment plans."));
             return;
           }
           payload.installment_count = Math.trunc(installmentCount);
@@ -374,13 +529,16 @@ export default function ApartmentSalesPage() {
 
       const saved = await apartmentSaleCreate(payload);
       if (saleFiles.length > 0) {
-        await handleSaleDocumentUploads(saved);
+        if (resolvedSaleDocumentType !== selectedSaleDocumentType) {
+          setSelectedSaleDocumentType(resolvedSaleDocumentType);
+        }
+        await handleSaleDocumentUploads(saved, resolvedSaleDocumentType);
       }
       closeCreateForm();
       setRefreshKey((prev) => prev + 1);
       await refreshLookups();
     } catch (error: unknown) {
-      setFormError(error instanceof Error ? error.message : "Create failed.");
+      setFormError(error instanceof Error ? tr(error.message) : tr("Create failed."));
     } finally {
       setSaving(false);
     }
@@ -393,6 +551,8 @@ export default function ApartmentSalesPage() {
     saleFiles.length,
     saving,
     selectedSaleDocumentType,
+    saleDocumentTypes,
+    tr,
   ]);
 
   return (
@@ -413,7 +573,7 @@ export default function ApartmentSalesPage() {
               className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700"
             >
               <Plus size={16} />
-              {formOpen ? "Hide Form" : "Create Sale"}
+              {tr(formOpen ? "Hide Form" : "Create Sale")}
             </button>
           )}
         </PageHeader>

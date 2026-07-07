@@ -30,7 +30,7 @@ export default function SystemStatus(){
 
 
     return (
-        <div className="border-t border-slate-200 bg-slate-50 p-4 dark:border-[#2a2a3e] dark:bg-[#0f0f15]">
+        <div className="theme-panel-soft border-t border-slate-200 bg-slate-50 p-4 dark:border-[#2a2a3e] dark:bg-[#0f0f15]">
             {/* <div className="mb-3 flex items-center justify-between">
               <span className="text-[10px] font-bold uppercase text-slate-500">System Status</span>
               <span className="flex items-center gap-1.5 text-[10px] font-bold text-emerald-600 dark:text-emerald-400">

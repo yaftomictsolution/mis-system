@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo } from "react";
 import { Modal } from "@/components/ui/modal";
+import { useLanguage } from "../../../app/context/LanguageContext";
 import {
   getDocumentPreviewKind,
   type SystemDocumentRow,
@@ -13,6 +14,7 @@ type Props = {
 };
 
 export function DocumentPreviewModal({ row, onClose }: Props) {
+  const { tr } = useLanguage();
   const kind = row ? getDocumentPreviewKind(row) : "none";
   const objectUrl = useMemo(() => {
     if (!row?.local_blob) return null;
@@ -31,7 +33,7 @@ export function DocumentPreviewModal({ row, onClose }: Props) {
     <Modal
       isOpen={Boolean(row)}
       onClose={onClose}
-      title={row ? `Preview: ${row.file_name}` : "Preview"}
+      title={row ? tr(`Preview: ${row.file_name}`) : tr("Preview")}
       size="xl"
     >
       {!row ? null : kind === "image" ? (
@@ -51,7 +53,7 @@ export function DocumentPreviewModal({ row, onClose }: Props) {
       ) : (
         <div className="space-y-3">
           <p className="text-sm text-slate-600 dark:text-slate-300">
-            This file type cannot be previewed inside the system.
+            {tr("This file type cannot be previewed inside the system.")}
           </p>
           <a
             href={source}
@@ -60,7 +62,7 @@ export function DocumentPreviewModal({ row, onClose }: Props) {
             download={row.file_name}
             className="inline-flex rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700"
           >
-            Download File
+            {tr("Download File")}
           </a>
         </div>
       )}

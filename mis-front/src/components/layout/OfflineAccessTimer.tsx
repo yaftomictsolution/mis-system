@@ -7,6 +7,7 @@ import {
   offlinePolicyGet,
   type OfflinePolicy,
 } from "@/modules/offline-policy/offline-policy.repo";
+import { useLanguage } from "../../../app/context/LanguageContext";
 
 function formatCountdown(iso: string | null, now: number): string {
   if (!iso) return "Not set";
@@ -43,6 +44,7 @@ type Props = {
 };
 
 export default function OfflineAccessTimer({ className = "" }: Props) {
+  const { tr } = useLanguage();
   const [policy, setPolicy] = useState<OfflinePolicy>(getCachedOfflinePolicy);
   const [now, setNow] = useState(() => Date.now());
 
@@ -95,17 +97,17 @@ export default function OfflineAccessTimer({ className = "" }: Props) {
   return (
     <div
       className={`${className} flex min-h-[34px] flex-col justify-center ${isUnset ? "items-center" : "items-end"}`}
-      title={tooltip}
+      title={tr(tooltip)}
     >
       <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400">
-        Offline Access
+        {tr("Offline Access")}
       </span>
       <span
         className={`text-sm font-mono font-medium tabular-nums text-center ${
           expired ? "text-rose-600 dark:text-rose-400" : "text-amber-600 dark:text-amber-400"
         }`}
         >
-        <span>{countdown}</span>
+        <span>{tr(countdown)}</span>
       </span>
     </div>
   );

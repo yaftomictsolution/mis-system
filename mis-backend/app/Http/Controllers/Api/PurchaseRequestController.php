@@ -10,6 +10,7 @@ use App\Models\Material;
 use App\Models\PurchaseRequest;
 use App\Models\PurchaseRequestItem;
 use App\Models\StockMovement;
+use App\Services\InventoryRequestApprovalAlertService;
 use App\Services\MaterialStockService;
 use App\Support\PermanentDeleteDependencyInspector;
 use Illuminate\Http\JsonResponse;
@@ -23,7 +24,8 @@ class PurchaseRequestController extends Controller
     private const OFFLINE_WINDOW_MONTHS = 6;
 
     public function __construct(
-        private readonly MaterialStockService $materialStocks
+        private readonly MaterialStockService $materialStocks,
+        private readonly InventoryRequestApprovalAlertService $approvalAlerts
     ) {
     }
 
@@ -176,19 +178,24 @@ class PurchaseRequestController extends Controller
         $purchaseRequest->save();
 
         $this->syncItems($purchaseRequest, $data['items']);
+        $fresh = $purchaseRequest->fresh([
+            'sourceMaterialRequest',
+            'project',
+            'warehouse',
+            'vendor',
+            'requestedByEmployee',
+            'approvedByUser',
+            'receivedByUser',
+            'items.material',
+            'items.companyAsset',
+        ]);
+
+        if ($created) {
+            $this->approvalAlerts->notifyForPurchaseRequest($fresh);
+        }
 
         return response()->json([
-            'data' => $this->payload($purchaseRequest->fresh([
-                'sourceMaterialRequest',
-                'project',
-                'warehouse',
-                'vendor',
-                'requestedByEmployee',
-                'approvedByUser',
-                'receivedByUser',
-                'items.material',
-                'items.companyAsset',
-            ])),
+            'data' => $this->payload($fresh),
         ], $created ? 201 : 200);
     }
 

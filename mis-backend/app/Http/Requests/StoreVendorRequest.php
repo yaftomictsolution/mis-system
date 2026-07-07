@@ -25,6 +25,7 @@ class StoreVendorRequest extends FormRequest
         return [
             'uuid' => ['nullable', 'string', 'size:36'],
             'name' => ['required', 'string', 'max:255'],
+            'partner_type' => ['nullable', Rule::in(['supplier', 'contractor', 'subcontractor', 'service_provider', 'other'])],
             'phone' => ['nullable', 'string', 'max:50'],
             'email' => ['nullable', 'email', 'max:255', Rule::unique('vendors', 'email')->ignore($vendorId)],
             'address' => ['nullable', 'string'],

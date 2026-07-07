@@ -32,6 +32,7 @@ import {
   type DocumentTypeModuleKey,
   type DocumentTypeRow,
 } from "@/modules/document-types/document-types.repo";
+import { useLanguage } from "../../context/LanguageContext";
 
 type AccountFormState = {
   name: string;
@@ -59,13 +60,6 @@ const LOCAL_PAGE_SIZE = 500;
 const TABLE_PAGE_SIZE = 10;
 const ACCOUNT_TYPE_PAGE_SIZE = 8;
 
-const DEFAULT_ACCOUNT_TYPES: AccountTypeOption[] = [
-  { value: "office", label: "Office" },
-  { value: "cash", label: "Cash" },
-  { value: "bank", label: "Bank" },
-  { value: "personal", label: "Personal" },
-];
-
 function money(value: number, currency = "USD"): string {
   return formatMoney(value, normalizeCurrency(currency));
 }
@@ -75,7 +69,7 @@ function toDateLabel(value?: number | null): string {
   return new Date(value).toLocaleString();
 }
 
-function createEmptyForm(defaultType = "office"): AccountFormState {
+function createEmptyForm(defaultType = ""): AccountFormState {
   return {
     name: "",
     account_type: defaultType,
@@ -98,7 +92,7 @@ function createEmptyAccountTypeForm(): AccountTypeFormState {
 function toForm(row: AccountRow): AccountFormState {
   return {
     name: row.name,
-    account_type: String(row.account_type || "office"),
+    account_type: String(row.account_type || ""),
     bank_name: row.bank_name ?? "",
     account_number: row.account_number ?? "",
     currency: row.currency || "USD",
@@ -117,10 +111,6 @@ function toAccountTypeForm(row: DocumentTypeRow): AccountTypeFormState {
 
 function buildAccountTypeLabelMap(rows: DocumentTypeRow[]): Map<string, string> {
   const labels = new Map<string, string>();
-
-  for (const item of DEFAULT_ACCOUNT_TYPES) {
-    labels.set(item.value, item.label);
-  }
 
   for (const row of rows) {
     const code = String(row.code ?? "").trim();
@@ -145,17 +135,10 @@ function buildAccountTypeOptions(
     options.set(code, label);
   }
 
-  for (const item of DEFAULT_ACCOUNT_TYPES) {
-    if (!options.has(item.value)) {
-      options.set(item.value, item.label);
-    }
-  }
-
   const currentCode = String(currentType ?? "").trim();
   if (currentCode && !options.has(currentCode)) {
-    const currentLabel =
+      const currentLabel =
       rows.find((row) => String(row.code ?? "").trim() === currentCode)?.label ??
-      DEFAULT_ACCOUNT_TYPES.find((item) => item.value === currentCode)?.label ??
       currentCode.replaceAll("_", " ");
 
     options.set(currentCode, currentLabel);
@@ -175,6 +158,7 @@ function badgeColorForAccountType(code: string): "blue" | "purple" | "emerald" |
 }
 
 export default function AccountsPage() {
+  const { tr } = useLanguage();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [rows, setRows] = useState<AccountRow[]>([]);
@@ -240,10 +224,14 @@ export default function AccountsPage() {
     const unsubscribeDocumentTypesChanged = subscribeAppEvent("document-types:changed", () => {
       void refresh(false);
     });
+    const unsubscribeAccountsChanged = subscribeAppEvent("accounts:changed", () => {
+      void refresh(false);
+    });
 
     window.addEventListener("sync:complete", onSyncComplete as EventListener);
     return () => {
       unsubscribeDocumentTypesChanged();
+      unsubscribeAccountsChanged();
       window.removeEventListener("sync:complete", onSyncComplete as EventListener);
     };
   }, [refresh]);
@@ -375,7 +363,7 @@ export default function AccountsPage() {
 
   const openCreate = useCallback(() => {
     setEditing(null);
-    setForm(createEmptyForm(accountTypeOptions[0]?.value ?? "office"));
+    setForm(createEmptyForm(accountTypeOptions[0]?.value ?? ""));
     setFormError(null);
     setFormOpen(true);
   }, [accountTypeOptions]);
@@ -389,7 +377,7 @@ export default function AccountsPage() {
 
   const closeForm = useCallback(() => {
     setEditing(null);
-    setForm(createEmptyForm(accountTypeOptions[0]?.value ?? "office"));
+    setForm(createEmptyForm(accountTypeOptions[0]?.value ?? ""));
     setFormError(null);
     setFormOpen(false);
   }, [accountTypeOptions]);
@@ -400,6 +388,10 @@ export default function AccountsPage() {
     setFormError(null);
 
     try {
+      if (!form.account_type.trim()) {
+        throw new Error("Please create and select an account type first.");
+      }
+
       const payload: AccountInput = {
         name: form.name,
         account_type: form.account_type,
@@ -511,7 +503,7 @@ export default function AccountsPage() {
   return (
     <RequirePermission permission="accounts.view">
       <div className="mx-auto max-w-[1600px] p-6 lg:p-8">
-        <PageHeader title="Accounts" subtitle="Manage office, personal, and bank accounts with ledger visibility">
+        <PageHeader title="Accounts" subtitle="Manage accounts and ledger visibility using your configured account types">
           <div className="flex flex-wrap items-center gap-3">
             <button
               type="button"
@@ -532,7 +524,7 @@ export default function AccountsPage() {
 
         <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
-            <div className="text-sm font-medium text-slate-500">Accounts</div>
+            <div className="text-sm font-medium text-slate-500">{tr("Accounts")}</div>
             <div className="mt-2 text-3xl font-semibold text-slate-900 dark:text-white">{rows.length}</div>
           </div>
           {summaryCards.map((item) => (
@@ -540,7 +532,7 @@ export default function AccountsPage() {
               key={item.currency}
               className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]"
             >
-              <div className="text-sm font-medium text-slate-500">Current Balance ({item.currency})</div>
+              <div className="text-sm font-medium text-slate-500">{tr(`Current Balance (${item.currency})`)}</div>
               <div className="mt-2 text-3xl font-semibold text-slate-900 dark:text-white">{money(item.balance, item.currency)}</div>
             </div>
           ))}
@@ -548,9 +540,9 @@ export default function AccountsPage() {
 
         <div className="mt-8 rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
           <div className="mb-4">
-            <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Accounts List</h2>
+            <h2 className="text-lg font-semibold text-slate-900 dark:text-white">{tr("Accounts List")}</h2>
             <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-              Every account keeps its own balance, currency, and type assignment.
+              {tr("Every account keeps its own balance, currency, and type assignment.")}
             </p>
           </div>
 
@@ -587,6 +579,11 @@ export default function AccountsPage() {
         size="lg"
       >
         <div className="space-y-4">
+          {accountTypeOptions.length === 0 ? (
+            <div className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
+              {tr("No active account types are available yet. Create an account type first, then come back and create the account.")}
+            </div>
+          ) : null}
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <FormField
               label="Name"
@@ -656,17 +653,17 @@ export default function AccountsPage() {
               onClick={closeForm}
               className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
             >
-              Cancel
+              {tr("Cancel")}
             </button>
             <button
               type="button"
-              disabled={saving}
+              disabled={saving || accountTypeOptions.length === 0}
               onClick={() => {
                 void submit();
               }}
               className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {saving ? "Saving..." : editing ? "Update Account" : "Create Account"}
+              {saving ? tr("Saving...") : editing ? tr("Update Account") : tr("Create Account")}
             </button>
           </div>
         </div>
@@ -682,10 +679,10 @@ export default function AccountsPage() {
           <div className="flex flex-col gap-3 md:flex-row md:items-start md:justify-between">
             <div>
               <h3 className="text-base font-semibold text-slate-900 dark:text-white">
-                {editingAccountType ? "Edit Account Type" : "Create Account Type"}
+                {editingAccountType ? tr("Edit Account Type") : tr("Create Account Type")}
               </h3>
               <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                Create, edit, and review the full account type list in this same modal.
+                {tr("Create, edit, and review the full account type list in this same modal.")}
               </p>
             </div>
             <button
@@ -697,7 +694,7 @@ export default function AccountsPage() {
               }}
               className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-100 dark:border-[#2a2a3e] dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
             >
-              New Account Type
+              {tr("New Account Type")}
             </button>
           </div>
 
@@ -720,11 +717,11 @@ export default function AccountsPage() {
             label="Account Type Name"
             value={accountTypeForm.label}
             onChange={(value) => setAccountTypeForm((prev) => ({ ...prev, label: String(value) }))}
-            placeholder="Example: General Office Fund"
+            placeholder={tr("Example: General Office Fund")}
             required
           />
           <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-500 dark:border-[#2a2a3e] dark:bg-[#0a0a0f] dark:text-slate-400">
-            The system generates the internal type code automatically from the name and keeps that code stable even if you rename the type later.
+            {tr("The system generates the internal type code automatically from the name and keeps that code stable even if you rename the type later.")}
           </div>
           {accountTypeFormError && <p className="text-sm text-red-600">{accountTypeFormError}</p>}
           <div className="flex justify-end gap-3">
@@ -737,7 +734,7 @@ export default function AccountsPage() {
               }}
               className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition hover:bg-slate-100 dark:border-[#2a2a3e] dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
             >
-              Clear
+              {tr("Clear")}
             </button>
             <button
               type="button"
@@ -747,14 +744,14 @@ export default function AccountsPage() {
               }}
               className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {accountTypeSaving ? "Saving..." : editingAccountType ? "Update Account Type" : "Create Account Type"}
+              {accountTypeSaving ? tr("Saving...") : editingAccountType ? tr("Update Account Type") : tr("Create Account Type")}
             </button>
           </div>
 
           <div className="border-t border-slate-200 pt-4 dark:border-[#2a2a3e]">
             {accountTypeRows.length === 0 ? (
               <div className="mb-4 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-500 dark:border-[#2a2a3e] dark:bg-[#0a0a0f] dark:text-slate-400">
-                No managed account types yet. Default built-in types are still available: Office, Cash, Bank, Personal.
+                {tr("No account types have been created yet. Add your account types here, and they will appear in the account creation form.")}
               </div>
             ) : null}
 

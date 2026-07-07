@@ -61,6 +61,9 @@ const MODULE_CONFIG: Record<OfflineModuleKey, ModuleCleanupConfig> = {
   materials: { getTable: () => db.materials, entity: "materials" },
   company_assets: { getTable: () => db.company_assets, entity: "company_assets" },
   projects: { getTable: () => db.projects, entity: "projects" },
+  townships: { getTable: () => db.townships, entity: "townships" },
+  project_contracts: { getTable: () => db.project_contracts, entity: "project_contracts" },
+  project_contract_payments: { getTable: () => db.project_contract_payments, entity: "project_contract_payments" },
   material_requests: { getTable: () => db.material_requests, entity: "material_requests" },
   purchase_requests: { getTable: () => db.purchase_requests, entity: "purchase_requests" },
   asset_requests: { getTable: () => db.asset_requests, entity: "asset_requests" },
@@ -75,8 +78,12 @@ const MODULE_CONFIG: Record<OfflineModuleKey, ModuleCleanupConfig> = {
   salary_payments: { getTable: () => db.salary_payments, entity: "salary_payments" },
   accounts: { getTable: () => db.accounts, entity: "accounts" },
   account_transactions: { getTable: () => db.account_transactions },
+  expense_categories: { getTable: () => db.expense_categories },
+  expenses: { getTable: () => db.expenses },
+  receivable_payables: { getTable: () => db.receivable_payables },
   exchange_rates: { getTable: () => db.exchange_rates, entity: "exchange_rates" },
   employee_salary_histories: { getTable: () => db.employee_salary_histories },
+  apartment_assignment_histories: { getTable: () => db.apartment_assignment_histories, entity: "apartment_assignment_histories" },
 };
 
 const ROLLBACK_ENTITY_TABLES: Record<string, (() => RollbackTable | undefined) | undefined> = {
@@ -91,6 +98,9 @@ const ROLLBACK_ENTITY_TABLES: Record<string, (() => RollbackTable | undefined) |
   materials: () => db.materials as unknown as RollbackTable,
   company_assets: () => db.company_assets as unknown as RollbackTable,
   projects: () => db.projects as unknown as RollbackTable,
+  townships: () => db.townships as unknown as RollbackTable,
+  project_contracts: () => db.project_contracts as unknown as RollbackTable,
+  project_contract_payments: () => db.project_contract_payments as unknown as RollbackTable,
   material_requests: () => db.material_requests as unknown as RollbackTable,
   purchase_requests: () => db.purchase_requests as unknown as RollbackTable,
   asset_requests: () => db.asset_requests as unknown as RollbackTable,
@@ -99,7 +109,11 @@ const ROLLBACK_ENTITY_TABLES: Record<string, (() => RollbackTable | undefined) |
   salary_advances: () => db.salary_advances as unknown as RollbackTable,
   salary_payments: () => db.salary_payments as unknown as RollbackTable,
   accounts: () => db.accounts as unknown as RollbackTable,
+  expense_categories: () => db.expense_categories as unknown as RollbackTable,
+  expenses: () => db.expenses as unknown as RollbackTable,
+  receivable_payables: () => db.receivable_payables as unknown as RollbackTable,
   exchange_rates: () => db.exchange_rates as unknown as RollbackTable,
+  apartment_assignment_histories: () => db.apartment_assignment_histories as unknown as RollbackTable,
 };
 
 let maintenanceInProgress = false;

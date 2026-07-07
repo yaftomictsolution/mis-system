@@ -74,6 +74,14 @@ export const toDateLabel = (value?: number | null): string => {
  * Maps a persisted sale row to editable form values.
  */
 export const toForm = (row: ApartmentSaleRow): ApartmentSaleFormData => ({
+  sale_kind: row.sale_kind === "resale" ? "resale" : "primary",
+  previous_sale_id: row.previous_sale_id ? String(row.previous_sale_id) : "",
+  previous_sale_uuid: row.previous_sale_uuid || "",
+  previous_sale_sale_id: row.previous_sale_sale_id || "",
+  seller_customer_id: row.seller_customer_id ? String(row.seller_customer_id) : "",
+  seller_customer_uuid: row.seller_customer_uuid || "",
+  seller_customer_name: row.seller_customer_name || "",
+  ownership_sequence: row.ownership_sequence ? String(row.ownership_sequence) : "",
   customer_id: String(row.customer_id || ""),
   apartment_id: String(row.apartment_id || ""),
   sale_date: toDateInput(row.sale_date),
@@ -117,6 +125,7 @@ export const buildSalePayload = (form: ApartmentSaleFormData): Record<string, un
   const customerId = Number(form.customer_id);
   const totalPrice = Number(form.total_price);
   const discount = Number(form.discount || 0);
+  const saleKind = form.sale_kind === "resale" ? "resale" : "primary";
 
   if (!Number.isFinite(apartmentId) || apartmentId <= 0) {
     throw new Error("Please select an apartment.");
@@ -132,6 +141,7 @@ export const buildSalePayload = (form: ApartmentSaleFormData): Record<string, un
   }
 
   const payload: Record<string, unknown> = {
+    sale_kind: saleKind,
     apartment_id: apartmentId,
     customer_id: customerId,
     sale_date: form.sale_date || new Date().toISOString().slice(0, 10),
@@ -141,6 +151,32 @@ export const buildSalePayload = (form: ApartmentSaleFormData): Record<string, un
     status: statusFromPaymentType(form.payment_type),
     schedule_locked: form.schedule_locked,
   };
+
+  if (saleKind === "resale") {
+    const previousSaleId = Number(form.previous_sale_id);
+    const sellerCustomerId = Number(form.seller_customer_id);
+
+    if (!Number.isFinite(previousSaleId) || previousSaleId <= 0) {
+      throw new Error("Please select an apartment that already has a current owner.");
+    }
+    if (!Number.isFinite(sellerCustomerId) || sellerCustomerId <= 0) {
+      throw new Error("The current owner information is missing for this resale.");
+    }
+    if (sellerCustomerId === customerId) {
+      throw new Error("The new buyer must be different from the current owner.");
+    }
+
+    payload.previous_sale_id = Math.trunc(previousSaleId);
+    if (form.previous_sale_uuid.trim()) payload.previous_sale_uuid = form.previous_sale_uuid.trim();
+    payload.seller_customer_id = Math.trunc(sellerCustomerId);
+    if (form.seller_customer_uuid.trim()) payload.seller_customer_uuid = form.seller_customer_uuid.trim();
+    if (form.ownership_sequence.trim()) {
+      const ownershipSequence = Number(form.ownership_sequence);
+      if (Number.isFinite(ownershipSequence) && ownershipSequence > 0) {
+        payload.ownership_sequence = Math.trunc(ownershipSequence);
+      }
+    }
+  }
 
   if (form.payment_type === "full" && form.receive_full_payment_now) {
     const paymentAccountId = Number(form.payment_account_id);

@@ -38,12 +38,12 @@ class AccountController extends Controller
         if ($search !== '') {
             $query->where(function ($builder) use ($search): void {
                 $builder
-                    ->where('name', 'like', "%{$search}%")
-                    ->orWhere('account_type', 'like', "%{$search}%")
-                    ->orWhere('bank_name', 'like', "%{$search}%")
-                    ->orWhere('account_number', 'like', "%{$search}%")
-                    ->orWhere('currency', 'like', "%{$search}%")
-                    ->orWhere('status', 'like', "%{$search}%");
+                ->where('name', 'like', "%{$search}%")
+                ->orWhere('account_type', 'like', "%{$search}%")
+                ->orWhere('bank_name', 'like', "%{$search}%")
+                ->orWhere('account_number', 'like', "%{$search}%")
+                ->orWhere('currency', 'like', "%{$search}%")
+                ->orWhere('status', 'like', "%{$search}%");
             });
         }
 

@@ -45,6 +45,7 @@ import { subscribeAppEvent } from "@/lib/appEvents";
 import { apartmentsPullToLocal } from "@/modules/apartments/apartments.repo";
 import { customersPullToLocal } from "@/modules/customers/customers.repo";
 import type { RootState } from "@/store/store";
+import { useLanguage } from "../../../app/context/LanguageContext";
 
 type ApartmentSalesPageContentProps = {
   refreshKey?: number;
@@ -54,8 +55,6 @@ type SelectOption = {
   value: string;
   label: string;
 };
-
-const READ_ONLY_MESSAGE = "Read-only access. You do not have permission to create/update/delete sales.";
 
 function getStatus(value: unknown): string {
   return String(value ?? "").trim().toLowerCase();
@@ -83,12 +82,16 @@ function buildCustomerAssignedCount(rows: ApartmentSaleRow[]): Map<number, numbe
   return countByCustomer;
 }
 
-function buildCustomerOptions(customers: CustomerRow[], assignedCountById: Map<number, number>): SelectOption[] {
+function buildCustomerOptions(
+  customers: CustomerRow[],
+  assignedCountById: Map<number, number>,
+  tr: (text: string) => string
+): SelectOption[] {
   return customers
     .filter((item) => typeof item.id === "number" && item.id > 0)
     .map((item) => ({
       value: String(item.id),
-      label: `${item.name} - Assigned: ${assignedCountById.get(item.id ?? 0) ?? 0}`,
+      label: `${item.name} - ${tr("Assigned")}: ${assignedCountById.get(item.id ?? 0) ?? 0}`,
     }))
     .sort((a, b) => a.label.localeCompare(b.label));
 }
@@ -132,6 +135,7 @@ function buildApartmentLabelMap(apartments: ApartmentRow[]): Map<number, string>
 }
 
 export default function ApartmentSalesPageContent({ refreshKey = 0 }: ApartmentSalesPageContentProps) {
+  const { tr } = useLanguage();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -140,6 +144,7 @@ export default function ApartmentSalesPageContent({ refreshKey = 0 }: ApartmentS
   const canApproveDeed = permissions.includes("sales.approve");
   const canApproveSale = permissions.includes("sales.approve");
   const readOnly = !canManageSales;
+  const readOnlyMessage = tr("Read-only access. You do not have permission to create/update/delete sales.");
 
   const [rows, setRows] = useState<ApartmentSaleRow[]>([]);
   const [installmentPaidBySaleUuid, setInstallmentPaidBySaleUuid] = useState<Map<string, number>>(() => new Map());
@@ -354,8 +359,8 @@ export default function ApartmentSalesPageContent({ refreshKey = 0 }: ApartmentS
     return rows.filter((row) => getStatus(row.status) === "pending");
   }, [activeFilterTab, rows]);
   const customerOptions = useMemo(
-    () => buildCustomerOptions(customers, customerAssignedCountById),
-    [customers, customerAssignedCountById]
+    () => buildCustomerOptions(customers, customerAssignedCountById, tr),
+    [customers, customerAssignedCountById, tr]
   );
   const apartmentOptions = useMemo(
     () => buildApartmentOptions(apartments, form.apartment_id, isEditing),
@@ -368,44 +373,44 @@ export default function ApartmentSalesPageContent({ refreshKey = 0 }: ApartmentS
     (row: ApartmentSaleRow) => {
       const status = getStatus(row.status);
       if (status === "pending") {
-        notifyError("Admin approval is required before key handover.");
+        notifyError(tr("Admin approval is required before key handover."));
         return;
       }
       if (status === "cancelled" || status === "terminated" || status === "defaulted") {
-        notifyError("Cannot hand over keys for cancelled/terminated/defaulted sale.");
+        notifyError(tr("Cannot hand over keys for cancelled/terminated/defaulted sale."));
         return;
       }
       if (getStatus(row.key_handover_status) === "handed_over") {
-        notifyError("Key is already handed over.");
+        notifyError(tr("Key is already handed over."));
         return;
       }
 
       const hasInstallmentPayment = row.payment_type === "installment" && getSalePaidTotal(row) > 0;
       const canHandover = Boolean(row.can_handover_key || row.has_first_installment_paid || hasInstallmentPayment);
       if (!canHandover) {
-        notifyError("At least one installment payment must be recorded before key handover.");
+        notifyError(tr("At least one installment payment must be recorded before key handover."));
         return;
       }
 
       setHandoverError(null);
       setPendingHandover(row);
     },
-    [getSalePaidTotal]
+    [getSalePaidTotal, tr]
   );
 
   const openTerminateDialog = useCallback(
     (row: ApartmentSaleRow) => {
       const status = getStatus(row.status);
       if (status === "pending") {
-        notifyError("Pending sales should be approved or deleted before termination workflow is used.");
+        notifyError(tr("Pending sales should be approved or deleted before termination workflow is used."));
         return;
       }
       if (status === "cancelled" || status === "terminated" || status === "defaulted" || status === "completed") {
-        notifyError("Sale is already completed/cancelled/terminated/defaulted.");
+        notifyError(tr("Sale is already completed/cancelled/terminated/defaulted."));
         return;
       }
       if (getStatus(row.deed_status) === "issued") {
-        notifyError("Cannot terminate sale after deed issuance.");
+        notifyError(tr("Cannot terminate sale after deed issuance."));
         return;
       }
 
@@ -419,38 +424,38 @@ export default function ApartmentSalesPageContent({ refreshKey = 0 }: ApartmentS
       });
       setPendingTerminate(row);
     },
-    [getSalePaidTotal, suggestedCharge]
+    [getSalePaidTotal, suggestedCharge, tr]
   );
 
   const openIssueDeedDialog = useCallback(
     (row: ApartmentSaleRow) => {
       if (getStatus(row.deed_status) === "issued") {
-        notifyError("Ownership deed is already issued for this sale.");
+        notifyError(tr("Ownership deed is already issued for this sale."));
         return;
       }
 
       const status = getStatus(row.status);
       if (status === "cancelled" || status === "terminated" || status === "defaulted") {
-        notifyError("Cannot issue deed for cancelled/terminated/defaulted sale.");
+        notifyError(tr("Cannot issue deed for cancelled/terminated/defaulted sale."));
         return;
       }
 
       const municipalityRemaining = Number(municipalityRemainingBySaleUuid.get(row.uuid) ?? 0);
       if (municipalityRemaining > 0) {
-        notifyError(`Municipality remaining must be zero before deed issuance. Remaining: $${municipalityRemaining.toFixed(2)}`);
+        notifyError(`${tr("Municipality remaining must be zero before deed issuance.")} ${tr("Remaining")}: $${municipalityRemaining.toFixed(2)}`);
         return;
       }
 
       const customerRemaining = customerRemainingAmount(row, installmentPaidBySaleUuid);
       if (customerRemaining > 0) {
-        notifyError(`Customer payment is not complete yet. Remaining: $${customerRemaining.toFixed(2)}`);
+        notifyError(`${tr("Customer payment is not complete yet.")} ${tr("Remaining")}: $${customerRemaining.toFixed(2)}`);
         return;
       }
 
       setDeedIssueError(null);
       setPendingIssueDeed(row);
     },
-    [installmentPaidBySaleUuid, municipalityRemainingBySaleUuid]
+    [installmentPaidBySaleUuid, municipalityRemainingBySaleUuid, tr]
   );
 
   const closeForm = useCallback(() => {
@@ -462,21 +467,21 @@ export default function ApartmentSalesPageContent({ refreshKey = 0 }: ApartmentS
   const openApproveDialog = useCallback(
     (row: ApartmentSaleRow) => {
       if (!canApproveSale) {
-        notifyError("Only admin users can approve apartment sales.");
+        notifyError(tr("Only admin users can approve apartment sales."));
         return;
       }
       if (getStatus(row.status) !== "pending") {
-        notifyError("Only pending apartment sales can be approved.");
+        notifyError(tr("Only pending apartment sales can be approved."));
         return;
       }
       setPendingApprove(row);
     },
-    [canApproveSale]
+    [canApproveSale, tr]
   );
 
   const handleApproveSale = useCallback(async () => {
     if (!canApproveSale) {
-      notifyError("Only admin users can approve apartment sales.");
+      notifyError(tr("Only admin users can approve apartment sales."));
       return;
     }
     if (!pendingApprove?.uuid) return;
@@ -487,9 +492,9 @@ export default function ApartmentSalesPageContent({ refreshKey = 0 }: ApartmentS
       setPendingApprove(null);
       await refresh();
     } catch (error: unknown) {
-      notifyError(error instanceof Error ? error.message : "Failed to approve sale.");
+      notifyError(error instanceof Error ? tr(error.message) : tr("Failed to approve sale."));
     }
-  }, [canApproveSale, closeForm, editingUuid, pendingApprove, refresh]);
+  }, [canApproveSale, closeForm, editingUuid, pendingApprove, refresh, tr]);
 
   const closeApproveDialog = useCallback(() => {
     setPendingApprove(null);
@@ -498,21 +503,21 @@ export default function ApartmentSalesPageContent({ refreshKey = 0 }: ApartmentS
   const openRejectDialog = useCallback(
     (row: ApartmentSaleRow) => {
       if (!canApproveSale) {
-        notifyError("Only admin users can reject apartment sales.");
+        notifyError(tr("Only admin users can reject apartment sales."));
         return;
       }
       if (getStatus(row.status) !== "pending") {
-        notifyError("Only pending apartment sales can be rejected.");
+        notifyError(tr("Only pending apartment sales can be rejected."));
         return;
       }
       setPendingReject(row);
     },
-    [canApproveSale]
+    [canApproveSale, tr]
   );
 
   const handleRejectSale = useCallback(async () => {
     if (!canApproveSale) {
-      notifyError("Only admin users can reject apartment sales.");
+      notifyError(tr("Only admin users can reject apartment sales."));
       return;
     }
     if (!pendingReject?.uuid) return;
@@ -523,19 +528,19 @@ export default function ApartmentSalesPageContent({ refreshKey = 0 }: ApartmentS
       setPendingReject(null);
       await refresh();
     } catch (error: unknown) {
-      notifyError(error instanceof Error ? error.message : "Failed to reject sale.");
+      notifyError(error instanceof Error ? tr(error.message) : tr("Failed to reject sale."));
     }
-  }, [canApproveSale, closeForm, editingUuid, pendingReject, refresh]);
+  }, [canApproveSale, closeForm, editingUuid, pendingReject, refresh, tr]);
 
   
   const openSalePrintPage = useCallback((row: ApartmentSaleRow) => {
     if (typeof window === "undefined") return;
-    window.open(`/print/apartment-sales/${row.uuid}/sale`, "_blank", "noopener,noreferrer");
+    window.open(`/print/apartment-sale-bill?uuid=${encodeURIComponent(row.uuid)}`, "_blank", "noopener,noreferrer");
   }, []);
 
   const openDeedPrintPage = useCallback((row: ApartmentSaleRow) => {
     if (typeof window === "undefined") return;
-    window.open(`/print/apartment-sales/${row.uuid}/deed`, "_blank", "noopener,noreferrer");
+    window.open(`/print/apartment-sale-deed?uuid=${encodeURIComponent(row.uuid)}`, "_blank", "noopener,noreferrer");
   }, []);
 
   const salesColumns = useMemo(
@@ -543,6 +548,7 @@ export default function ApartmentSalesPageContent({ refreshKey = 0 }: ApartmentS
       createApartmentSalesColumns({
         customerLabelById,
         apartmentLabelById,
+        tr,
         onPrintSale: openSalePrintPage,
         onPrintDeed: openDeedPrintPage,
         canManageSales,
@@ -572,6 +578,7 @@ export default function ApartmentSalesPageContent({ refreshKey = 0 }: ApartmentS
       canApproveSale,
       canManageSales,
       customerLabelById,
+      tr,
       openApproveDialog,
       installmentPaidBySaleUuid,
       municipalityRemainingBySaleUuid,
@@ -633,13 +640,13 @@ export default function ApartmentSalesPageContent({ refreshKey = 0 }: ApartmentS
   const openEditForm = useCallback(
     (row: ApartmentSaleRow) => {
       if (readOnly) {
-        notifyError(READ_ONLY_MESSAGE);
+        notifyError(readOnlyMessage);
         return;
       }
 
       const scope = resolveRowEditScope(row);
       if (scope === "none") {
-        notifyError("Sale is locked. Use Financials button for breakdown and receipts.");
+        notifyError(tr("Sale is locked. Use Financials button for breakdown and receipts."));
         return;
       }
 
@@ -647,29 +654,29 @@ export default function ApartmentSalesPageContent({ refreshKey = 0 }: ApartmentS
       setFormError(null);
       setForm(toForm(row));
     },
-    [readOnly]
+    [readOnly, readOnlyMessage, tr]
   );
 
   const openDeleteDialog = useCallback(
     (row: ApartmentSaleRow) => {
       if (readOnly) {
-        notifyError(READ_ONLY_MESSAGE);
+        notifyError(readOnlyMessage);
         return;
       }
 
       if (!canDeleteRow(row)) {
-        notifyError("Sale can only be deleted when it has no recorded payments and no closed workflow history.");
+        notifyError(tr("Sale can only be deleted when it has no recorded payments and no closed workflow history."));
         return;
       }
 
       setPendingDelete(row);
     },
-    [readOnly]
+    [readOnly, readOnlyMessage, tr]
   );
 
   const handleSave = useCallback(async () => {
     if (readOnly) {
-      notifyError(READ_ONLY_MESSAGE);
+      notifyError(readOnlyMessage);
       return;
     }
     if (saving) return;
@@ -680,7 +687,7 @@ export default function ApartmentSalesPageContent({ refreshKey = 0 }: ApartmentS
     try {
       const payload = buildSalePayload(form);
       if (!editingUuid) {
-        setFormError("Only edit mode is allowed in this section.");
+        setFormError(tr("Only edit mode is allowed in this section."));
         return;
       }
 
@@ -688,15 +695,15 @@ export default function ApartmentSalesPageContent({ refreshKey = 0 }: ApartmentS
       closeForm();
       await refresh();
     } catch (error: unknown) {
-      setFormError(error instanceof Error ? error.message : "Save failed.");
+      setFormError(error instanceof Error ? tr(error.message) : tr("Save failed."));
     } finally {
       setSaving(false);
     }
-  }, [closeForm, editingUuid, form, readOnly, refresh, saving]);
+  }, [closeForm, editingUuid, form, readOnly, readOnlyMessage, refresh, saving, tr]);
 
   const handleDelete = useCallback(async () => {
     if (readOnly) {
-      notifyError(READ_ONLY_MESSAGE);
+      notifyError(readOnlyMessage);
       return;
     }
     if (!pendingDelete?.uuid) return;
@@ -707,13 +714,13 @@ export default function ApartmentSalesPageContent({ refreshKey = 0 }: ApartmentS
       setPendingDelete(null);
       await refresh();
     } catch (error: unknown) {
-      notifyError(error instanceof Error ? error.message : "Delete failed.");
+      notifyError(error instanceof Error ? tr(error.message) : tr("Delete failed."));
     }
-  }, [closeForm, editingUuid, pendingDelete, readOnly, refresh]);
+  }, [closeForm, editingUuid, pendingDelete, readOnly, readOnlyMessage, refresh, tr]);
 
   const handleHandoverKey = useCallback(async () => {
     if (!canManageSales) {
-      notifyError("You do not have permission to hand over keys.");
+      notifyError(tr("You do not have permission to hand over keys."));
       return;
     }
     if (!pendingHandover?.uuid || handoverSubmitting) return;
@@ -725,40 +732,40 @@ export default function ApartmentSalesPageContent({ refreshKey = 0 }: ApartmentS
       setPendingHandover(null);
       await refresh();
     } catch (error: unknown) {
-      setHandoverError(error instanceof Error ? error.message : "Failed to hand over key.");
+      setHandoverError(error instanceof Error ? tr(error.message) : tr("Failed to hand over key."));
     } finally {
       setHandoverSubmitting(false);
     }
-  }, [canManageSales, handoverSubmitting, pendingHandover, refresh]);
+  }, [canManageSales, handoverSubmitting, pendingHandover, refresh, tr]);
 
   const handleTerminate = useCallback(async () => {
     if (!canManageSales) {
-      notifyError("You do not have permission to terminate sales.");
+      notifyError(tr("You do not have permission to terminate sales."));
       return;
     }
     if (!pendingTerminate?.uuid || terminateSubmitting) return;
 
     const reason = terminateForm.reason.trim();
     if (!reason) {
-      setTerminateError("Termination reason is required.");
+      setTerminateError(tr("Termination reason is required."));
       return;
     }
 
     const charge = Number(terminateForm.termination_charge);
     if (!Number.isFinite(charge) || charge < 0) {
-      setTerminateError("Termination charge must be 0 or positive number.");
+      setTerminateError(tr("Termination charge must be 0 or positive number."));
       return;
     }
 
     const paidTotal = getSalePaidTotal(pendingTerminate);
     if (charge > paidTotal + 0.0001) {
-      setTerminateError(`Termination charge cannot exceed paid amount (${paidTotal.toFixed(2)} USD).`);
+      setTerminateError(`${tr("Termination charge cannot exceed paid amount")} (${paidTotal.toFixed(2)} USD).`);
       return;
     }
 
     const minDefaultCharge = defaultedMinCharge(paidTotal);
     if (terminateForm.status === "defaulted" && charge + 0.0001 < minDefaultCharge) {
-      setTerminateError(`Defaulted status requires at least ${minDefaultCharge.toFixed(2)} USD charge.`);
+      setTerminateError(`${tr("Defaulted status requires at least")} ${minDefaultCharge.toFixed(2)} USD ${tr("charge")}.`);
       return;
     }
 
@@ -776,15 +783,15 @@ export default function ApartmentSalesPageContent({ refreshKey = 0 }: ApartmentS
       setPendingTerminate(null);
       await refresh();
     } catch (error: unknown) {
-      setTerminateError(error instanceof Error ? error.message : "Failed to terminate sale.");
+      setTerminateError(error instanceof Error ? tr(error.message) : tr("Failed to terminate sale."));
     } finally {
       setTerminateSubmitting(false);
     }
-  }, [canManageSales, defaultedMinCharge, getSalePaidTotal, pendingTerminate, refresh, terminateForm, terminateSubmitting]);
+  }, [canManageSales, defaultedMinCharge, getSalePaidTotal, pendingTerminate, refresh, terminateForm, terminateSubmitting, tr]);
 
   const handleIssueDeed = useCallback(async () => {
     if (!canApproveDeed) {
-      notifyError("Only admin users can approve and issue ownership deed.");
+      notifyError(tr("Only admin users can approve and issue ownership deed."));
       return;
     }
     if (!pendingIssueDeed?.uuid || deedIssuing) return;
@@ -796,11 +803,11 @@ export default function ApartmentSalesPageContent({ refreshKey = 0 }: ApartmentS
       setPendingIssueDeed(null);
       await refresh();
     } catch (error: unknown) {
-      setDeedIssueError(error instanceof Error ? error.message : "Failed to issue ownership deed.");
+      setDeedIssueError(error instanceof Error ? tr(error.message) : tr("Failed to issue ownership deed."));
     } finally {
       setDeedIssuing(false);
     }
-  }, [canApproveDeed, deedIssuing, pendingIssueDeed, refresh]);
+  }, [canApproveDeed, deedIssuing, pendingIssueDeed, refresh, tr]);
 
   const terminatePaidTotal = useMemo(() => getSalePaidTotal(pendingTerminate), [getSalePaidTotal, pendingTerminate]);
  

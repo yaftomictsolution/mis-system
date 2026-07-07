@@ -1,11 +1,15 @@
 import type { NextConfig } from "next";
 import withPWAInit from "next-pwa";
 
-const APP_CACHE_VERSION =
+const APP_CACHE_SEED =
   process.env.APP_BUILD_ID?.trim() ||
   process.env.VERCEL_GIT_COMMIT_SHA?.trim() ||
   process.env.SOURCE_VERSION?.trim() ||
-  String(Date.now());
+  "local-build";
+
+// Always rotate the offline cache revision for each production build so newly
+// deployed pages replace old SW shells even if APP_BUILD_ID is left unchanged.
+const APP_CACHE_VERSION = `${APP_CACHE_SEED}-${Date.now()}`;
 
 function normalizePathPrefix(pathname: string): string {
   const trimmed = pathname.trim();
@@ -70,12 +74,15 @@ function getApiRuntimeConfig(rawBaseUrl: string | undefined): {
 const { apiOrigin, apiPrefix, storagePrefix } = getApiRuntimeConfig(process.env.NEXT_PUBLIC_API_BASE_URL);
 const apiUrlPattern = buildUrlPattern(apiOrigin ? escapeRegExp(apiOrigin) : "https?:\\/\\/[^/]+", apiPrefix);
 const storageUrlPattern = buildUrlPattern(apiOrigin ? escapeRegExp(apiOrigin) : "https?:\\/\\/[^/]+", storagePrefix);
+const SW_ENABLED = process.env.NEXT_PUBLIC_ENABLE_SW === "true";
+const SW_ENABLED_IN_DEV = process.env.NEXT_PUBLIC_ENABLE_SW_IN_DEV === "true";
 
 const STATIC_APP_ROUTES = [
   "/",
   "/login",
   "/offline",
   "/account-settings",
+  "/apartment-sale-financial",
   "/apartment-sales",
   "/apartments",
   "/crm",
@@ -92,9 +99,28 @@ const STATIC_APP_ROUTES = [
   "/installments",
   "/inventories",
   "/payroll",
+  "/print/apartment-sale-bill",
+  "/print/apartment-sale-deed",
   "/projects",
   "/rental-payments",
   "/rentals",
+  "/reports",
+  "/reports/apartments",
+  "/reports/customers",
+  "/reports/sales",
+  "/reports/installments",
+  "/reports/documents",
+  "/reports/crm",
+  "/reports/employees",
+  "/reports/payroll",
+  "/reports/accounts",
+  "/reports/projects",
+  "/reports/inventory",
+  "/reports/material-requests",
+  "/reports/purchase-requests",
+  "/reports/asset-requests",
+  "/reports/rentals",
+  "/reports/rental-payments",
   "/user-roles",
   "/users",
 ];
@@ -116,12 +142,9 @@ const withPWA = withPWAInit({
   cacheStartUrl: false,
   dynamicStartUrl: false,
   cacheOnFrontEndNav: true,
-  // Enable PWA only in production builds unless explicitly enabled in dev.
-  disable:
-    process.env.NODE_ENV === "development" &&
-    process.env.NEXT_PUBLIC_ENABLE_SW !== "true",
+  disable: !SW_ENABLED || (process.env.NODE_ENV === "development" && !SW_ENABLED_IN_DEV),
   fallbacks: {
-    document: "/",
+    document: "/offline",
   },
   additionalManifestEntries: [...STATIC_APP_ROUTES, ...STATIC_PWA_ASSETS].map((url) => ({
     url,
@@ -196,6 +219,9 @@ const withPWA = withPWAInit({
 });
 
 const nextConfig: NextConfig = {
+  env: {
+    NEXT_PUBLIC_APP_CACHE_VERSION: APP_CACHE_VERSION,
+  },
   reactStrictMode: true,
   output: "standalone",
   // Silence Next 16 warning if needed.

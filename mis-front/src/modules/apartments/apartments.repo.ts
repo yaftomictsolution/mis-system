@@ -1,4 +1,5 @@
-import { db, type ApartmentRow } from "@/db/localDB";
+import { db, type ApartmentRow, type SystemDocumentLocalRow } from "@/db/localDB";
+import { emitAppEvent } from "@/lib/appEvents";
 import { api } from "@/lib/api";
 import { notifyError, notifyInfo, notifySuccess } from "@/lib/notify";
 import { getOfflineModuleRetentionDays } from "@/modules/offline-policy/offline-policy.repo";
@@ -137,6 +138,56 @@ function firstApartmentImageUrl(input: unknown): string | null {
   return imageCandidates.sort((a, b) => b.createdAt - a.createdAt)[0]?.fileUrl ?? null;
 }
 
+function toDocumentId(v: unknown): number {
+  const n = Number(v);
+  return Number.isFinite(n) && n > 0 ? Math.trunc(n) : 0;
+}
+
+function apartmentReferenceLabel(row: ApartmentRow): string {
+  const apartmentCode = String(row.apartment_code ?? "").trim();
+  const unitNumber = String(row.unit_number ?? "").trim();
+  return `${apartmentCode} - Unit ${unitNumber}`.trim() || apartmentCode || "Apartment";
+}
+
+function extractApartmentDocuments(input: unknown, apartment: ApartmentRow): SystemDocumentLocalRow[] {
+  const root = obj(input);
+  const documents = Array.isArray(root.documents) ? root.documents : [];
+  const fallbackReferenceLabel = apartmentReferenceLabel(apartment);
+  const rows = new Map<number, SystemDocumentLocalRow>();
+
+  for (const item of documents) {
+    const row = obj(item);
+    const moduleKey = String(row.module ?? "apartment").trim().toLowerCase();
+    const id = toDocumentId(row.id);
+
+    if (moduleKey && moduleKey !== "apartment") continue;
+    if (!id) continue;
+
+    rows.set(id, {
+      id,
+      module: "apartment",
+      module_label: trimText(row.module_label ?? "Apartment", 255) || "Apartment",
+      document_type: trimText(row.document_type ?? "", 100),
+      document_type_label: trimText(row.document_type_label ?? row.document_type ?? "Apartment Document", 255) || "Apartment Document",
+      reference_id: toDocumentId(row.reference_id) || apartment.id,
+      reference_uuid: trimOrNull(row.reference_uuid, 100) ?? apartment.uuid,
+      reference_label: trimText(row.reference_label ?? fallbackReferenceLabel, 255) || fallbackReferenceLabel,
+      file_name: trimText(row.file_name ?? "", 255),
+      file_path: trimText(row.file_path ?? "", MAX_LOCAL_TEXT),
+      file_url: trimText(row.file_url ?? "", MAX_LOCAL_TEXT),
+      download_url: trimText(row.download_url ?? row.file_url ?? "", MAX_LOCAL_TEXT),
+      expiry_date: trimOrNull(row.expiry_date, 100),
+      created_at: trimOrNull(row.created_at, 100),
+      local_only: false,
+      local_blob: null,
+      awaiting_reference_sync: false,
+      updated_at: toTs(row.updated_at ?? row.created_at ?? nowIso()),
+    });
+  }
+
+  return [...rows.values()];
+}
+
 async function attachOfflineApartmentThumb(
   row: ApartmentRow,
   fallbackThumb?: string | null,
@@ -175,6 +226,28 @@ function sanitizeApartment(input: unknown): ApartmentRow {
   return {
     id: toRowId(r.id, uuid),
     uuid,
+    project_id: r.project_id === null || r.project_id === undefined ? null : toInt(r.project_id),
+    project_uuid: trimOrNull(r.project_uuid, 100),
+    project_name: trimOrNull(r.project_name, 255),
+    project_location: trimOrNull(r.project_location, 255),
+    township_id: r.township_id === null || r.township_id === undefined ? null : toInt(r.township_id),
+    township_uuid: trimOrNull(r.township_uuid, 100),
+    township_code: trimOrNull(r.township_code, 100),
+    township_name: trimOrNull(r.township_name, 255),
+    township_location: trimOrNull(r.township_location, 255),
+    current_owner_sale_id: r.current_owner_sale_id === null || r.current_owner_sale_id === undefined ? null : toInt(r.current_owner_sale_id),
+    current_owner_sale_uuid: trimOrNull(r.current_owner_sale_uuid, 100),
+    current_owner_sale_sale_id: trimOrNull(r.current_owner_sale_sale_id, 100),
+    current_owner_ownership_sequence:
+      r.current_owner_ownership_sequence === null || r.current_owner_ownership_sequence === undefined
+        ? null
+        : toInt(r.current_owner_ownership_sequence),
+    current_owner_customer_id:
+      r.current_owner_customer_id === null || r.current_owner_customer_id === undefined
+        ? null
+        : toInt(r.current_owner_customer_id),
+    current_owner_customer_uuid: trimOrNull(r.current_owner_customer_uuid, 100),
+    current_owner_customer_name: trimOrNull(r.current_owner_customer_name, 255),
     apartment_code: trimText(r.apartment_code, 100).toUpperCase(),
     total_price: toMoney(r.total_price ?? r.price),
     apartment_image_url: firstApartmentImageUrl(r),
@@ -210,7 +283,10 @@ function isDeletedRecord(input: unknown): boolean {
 }
 
 function validateApartment(row: ApartmentRow): void {
+  if (!(Number(row.project_id ?? 0) > 0)) throw new Error("Project is required.");
+  if (!(Number(row.township_id ?? 0) > 0)) throw new Error("Township is required.");
   if (!row.apartment_code) throw new Error("Apartment code is required.");
+  if (!row.block_number) throw new Error("Building number is required.");
   if (!row.unit_number) throw new Error("Unit number is required.");
   if (!row.usage_type) throw new Error("Usage type is required.");
   if (!Number.isFinite(row.area_sqm) || row.area_sqm < 0) {
@@ -284,6 +360,11 @@ async function removeQueuedOpsForEntityUuids(entity: string, uuids: string[]): P
 
 function matchesSearch(row: ApartmentRow, q: string): boolean {
   return [
+    row.project_name,
+    row.project_location,
+    row.township_name,
+    row.township_code,
+    row.township_location,
     row.apartment_code,
     row.usage_type,
     row.block_number,
@@ -364,6 +445,7 @@ export async function apartmentsPullToLocal(): Promise<{ pulled: number }> {
   const shouldRunImageBackfill = !getLs(IMAGE_BACKFILL_KEY);
   const cachedSince = shouldRunImageBackfill ? null : getLs(CURSOR_KEY);
   const localCount = await db.apartments.count();
+  const bootstrap = localCount === 0;
   const since = localCount > 0 ? cachedSince : null;
   if (localCount === 0 && cachedSince) {
     removeLs(CURSOR_KEY);
@@ -373,7 +455,8 @@ export async function apartmentsPullToLocal(): Promise<{ pulled: number }> {
   let serverTime = nowIso();
 
   while (true) {
-    const params: Record<string, string | number> = { offline: 1, page, per_page: PULL_PAGE_SIZE };
+    const params: Record<string, string | number> = { page, per_page: PULL_PAGE_SIZE };
+    if (!bootstrap) params.offline = 1;
     if (since && page === 1) params.since = since;
 
     const res = await api.get("/api/apartments", { params });
@@ -389,8 +472,8 @@ export async function apartmentsPullToLocal(): Promise<{ pulled: number }> {
       await removeQueuedOpsForEntityUuids("apartments", deletedUuids);
     }
 
-    const nextRows = parsed.list
-      .filter((item) => !isDeletedRecord(item))
+    const activeRecords = parsed.list.filter((item) => !isDeletedRecord(item));
+    const nextRows = activeRecords
       .map(sanitizeApartment)
       .filter((r) => r.uuid && r.apartment_code && r.unit_number);
 
@@ -411,6 +494,10 @@ export async function apartmentsPullToLocal(): Promise<{ pulled: number }> {
 
     if (rows.length) {
       await db.apartments.bulkPut(rows);
+      const apartmentDocuments = rows.flatMap((row, index) => extractApartmentDocuments(activeRecords[index], row));
+      if (apartmentDocuments.length) {
+        await db.system_documents.bulkPut(apartmentDocuments);
+      }
       pulled += rows.length;
     }
 
@@ -428,9 +515,91 @@ export async function apartmentsPullToLocal(): Promise<{ pulled: number }> {
   return { pulled };
 }
 
+export async function apartmentPullByUuidToLocal(
+  identifier: string,
+  options: { silent?: boolean } = {},
+): Promise<ApartmentRow | null> {
+  const targetIdentifier = String(identifier ?? "").trim();
+  if (!targetIdentifier || !isOnline()) return null;
+
+  try {
+    const res = await api.get(`/api/apartments/${encodeURIComponent(targetIdentifier)}`);
+    const record = obj(res.data).data;
+    if (!record) return null;
+
+    const sanitized = sanitizeApartment(record);
+    if (!sanitized.uuid) return null;
+
+    const existing = await db.apartments.get(sanitized.uuid);
+    const row = await attachOfflineApartmentThumb(
+      sanitized,
+      existing?.apartment_image_thumb ?? null,
+      Boolean(sanitized.apartment_image_url && sanitized.apartment_image_url !== existing?.apartment_image_url)
+    );
+
+    await db.apartments.put(row);
+    const apartmentDocuments = extractApartmentDocuments(record, row);
+    if (apartmentDocuments.length) {
+      await db.system_documents.bulkPut(apartmentDocuments);
+    }
+    if (!options.silent) {
+      emitAppEvent("apartments:changed", { uuid: row.uuid, action: "hydrate" });
+    }
+    return row;
+  } catch {
+    try {
+      const res = await api.get("/api/apartments", {
+        params: {
+          q: targetIdentifier,
+          page: 1,
+          per_page: 50,
+        },
+      });
+
+      const parsed = parseApartmentsPayload(res.data);
+      const matched = parsed.list
+        .filter((item) => !isDeletedRecord(item))
+        .map((item) => ({ raw: item, row: sanitizeApartment(item) }))
+        .find(({ row }) => {
+          const normalizedIdentifier = targetIdentifier.trim().toLowerCase();
+          return (
+            String(row.uuid ?? "").trim().toLowerCase() === normalizedIdentifier ||
+            String(row.apartment_code ?? "").trim().toLowerCase() === normalizedIdentifier ||
+            (typeof row.id === "number" && Number.isFinite(row.id) && String(row.id) === normalizedIdentifier)
+          );
+        });
+
+      if (!matched?.row?.uuid) return null;
+
+      const existing = await db.apartments.get(matched.row.uuid);
+      const row = await attachOfflineApartmentThumb(
+        matched.row,
+        existing?.apartment_image_thumb ?? null,
+        Boolean(matched.row.apartment_image_url && matched.row.apartment_image_url !== existing?.apartment_image_url)
+      );
+
+      await db.apartments.put(row);
+      const apartmentDocuments = extractApartmentDocuments(matched.raw, row);
+      if (apartmentDocuments.length) {
+        await db.system_documents.bulkPut(apartmentDocuments);
+      }
+      if (!options.silent) {
+        emitAppEvent("apartments:changed", { uuid: row.uuid, action: "hydrate" });
+      }
+      return row;
+    } catch {
+      return null;
+    }
+  }
+}
+
 function toApartmentApiPayload(row: ApartmentRow): Obj {
   return {
     uuid: row.uuid,
+    project_id: row.project_id ?? null,
+    project_uuid: row.project_uuid ?? null,
+    township_id: row.township_id ?? null,
+    township_uuid: row.township_uuid ?? null,
     apartment_code: row.apartment_code,
     total_price: row.total_price ?? 0,
     usage_type: row.usage_type,
@@ -463,15 +632,60 @@ function pickSavedOrFallback(saved: ApartmentRow, fallback: ApartmentRow): Apart
   return saved;
 }
 
+function hasTrustedServerApartmentId(row: ApartmentRow): boolean {
+  return Number.isFinite(row.id) && row.id > 0 && row.id !== deriveIdFromUuid(row.uuid);
+}
+
+async function hydrateApartmentServerRecord(row: ApartmentRow): Promise<ApartmentRow> {
+  if (!isOnline() || !row.uuid || hasTrustedServerApartmentId(row)) {
+    return row;
+  }
+
+  try {
+    const hydrated = await apartmentPullByUuidToLocal(row.uuid, { silent: true });
+    return hydrated ?? row;
+  } catch {
+    return row;
+  }
+}
+
+async function enrichApartmentContext(row: ApartmentRow): Promise<ApartmentRow> {
+  const township = row.township_uuid ? await db.townships.get(row.township_uuid) : undefined;
+  const townshipById = !township && row.township_id
+    ? await db.townships.filter((item) => Number(item.id ?? 0) === Number(row.township_id)).first()
+    : township;
+  const effectiveTownship = townshipById ?? null;
+
+  const project = row.project_id
+    ? await db.projects.filter((item) => Number(item.id ?? 0) === Number(row.project_id)).first()
+    : null;
+
+  return {
+    ...row,
+    project_id: effectiveTownship?.project_id ?? row.project_id ?? null,
+    project_uuid: effectiveTownship?.project_uuid ?? row.project_uuid ?? project?.uuid ?? null,
+    project_name: effectiveTownship?.project_name ?? row.project_name ?? project?.name ?? null,
+    project_location: effectiveTownship?.project_location ?? row.project_location ?? project?.location ?? null,
+    township_id: effectiveTownship?.id ?? row.township_id ?? null,
+    township_uuid: effectiveTownship?.uuid ?? row.township_uuid ?? null,
+    township_code: effectiveTownship?.code ?? row.township_code ?? null,
+    township_name: effectiveTownship?.name ?? row.township_name ?? null,
+    township_location: effectiveTownship?.location ?? row.township_location ?? null,
+  };
+}
+
 export async function apartmentCreate(payload: unknown): Promise<ApartmentRow> {
   const uuid = crypto.randomUUID();
-  const row = sanitizeApartment({ ...obj(payload), uuid, updated_at: Date.now() });
+  const row = await enrichApartmentContext(
+    sanitizeApartment({ ...obj(payload), uuid, updated_at: Date.now() })
+  );
 
   validateApartment(row);
   await assertNoDuplicate(row);
 
   if (!isOnline()) {
     await db.apartments.put(row);
+    emitAppEvent("apartments:changed", { uuid, action: "create", localOnly: true });
     await enqueueSync({
       entity: "apartments",
       uuid,
@@ -486,9 +700,11 @@ export async function apartmentCreate(payload: unknown): Promise<ApartmentRow> {
   try {
     const res = await api.post("/api/apartments", toApartmentApiPayload(row));
     const saved = pickSavedOrFallback(sanitizeApartment(obj(res.data).data ?? row), row);
-    await db.apartments.put(saved);
+    const hydrated = await hydrateApartmentServerRecord(saved);
+    await db.apartments.put(hydrated);
+    emitAppEvent("apartments:changed", { uuid: hydrated.uuid, action: "create" });
     notifySuccess("Apartment created successfully.");
-    return saved;
+    return hydrated;
   } catch (error: unknown) {
     if (isValidationError(getApiStatus(error))) {
       await db.apartments.delete(uuid);
@@ -498,6 +714,7 @@ export async function apartmentCreate(payload: unknown): Promise<ApartmentRow> {
       throw new Error(message);
     }
     await db.apartments.put(row);
+    emitAppEvent("apartments:changed", { uuid, action: "create", queued: true });
     await enqueueSync({
       entity: "apartments",
       uuid,
@@ -514,12 +731,15 @@ export async function apartmentUpdate(uuid: string, patch: unknown): Promise<Apa
   const existing = await db.apartments.get(uuid);
   if (!existing) throw new Error("Apartment not found locally");
 
-  const updated = sanitizeApartment({ ...existing, ...obj(patch), uuid, updated_at: Date.now() });
+  const updated = await enrichApartmentContext(
+    sanitizeApartment({ ...existing, ...obj(patch), uuid, updated_at: Date.now() })
+  );
 
   validateApartment(updated);
   await assertNoDuplicate(updated, uuid);
 
   await db.apartments.put(updated);
+  emitAppEvent("apartments:changed", { uuid, action: "update", localOnly: !isOnline() });
   await enqueueSync({
     entity: "apartments",
     uuid,
@@ -537,9 +757,11 @@ export async function apartmentUpdate(uuid: string, patch: unknown): Promise<Apa
   try {
     const res = await api.put(`/api/apartments/${uuid}`, toApartmentApiPayload(updated));
     const saved = pickSavedOrFallback(sanitizeApartment(obj(res.data).data ?? updated), updated);
-    await db.apartments.put(saved);
+    const hydrated = await hydrateApartmentServerRecord(saved);
+    await db.apartments.put(hydrated);
+    emitAppEvent("apartments:changed", { uuid: hydrated.uuid, action: "update" });
     notifySuccess("Apartment updated successfully.");
-    return saved;
+    return hydrated;
   } catch (error: unknown) {
     if (isValidationError(getApiStatus(error))) {
       await db.apartments.put(existing);
@@ -558,6 +780,7 @@ export async function apartmentDelete(uuid: string): Promise<void> {
   if (!existing) throw new Error("Apartment not found locally");
 
   await db.apartments.delete(uuid);
+  emitAppEvent("apartments:changed", { uuid, action: "delete", localOnly: !isOnline() });
   await enqueueSync({
     entity: "apartments",
     uuid,

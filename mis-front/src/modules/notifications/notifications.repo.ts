@@ -409,6 +409,32 @@ export async function notificationCreate(input: {
   emitAppEvent("notifications:changed");
 }
 
+export async function notificationCreateLocalOnly(input: {
+  type?: string;
+  category?: string | null;
+  title?: string;
+  message?: string;
+  sale_uuid?: string | null;
+  sale_id?: string | null;
+  data?: Obj;
+}): Promise<void> {
+  const id = `local-only-${nowMs()}-${Math.random().toString(36).slice(2, 8)}`;
+  await db.admin_notifications.put({
+    id,
+    type: String(input.type ?? "admin"),
+    category: input.category == null ? null : String(input.category),
+    title: String(input.title ?? "Notification"),
+    message: String(input.message ?? ""),
+    sale_uuid: input.sale_uuid == null ? null : String(input.sale_uuid),
+    sale_id: input.sale_id == null ? null : String(input.sale_id),
+    read_at: null,
+    created_at: nowIso(),
+    data: asObj(input.data ?? {}),
+    updated_at: nowMs(),
+  });
+  emitAppEvent("notifications:changed");
+}
+
 export async function notificationDeleteAllRead(): Promise<number> {
   const removed = await removeReadNotificationsLocal();
   if (removed <= 0) return 0;

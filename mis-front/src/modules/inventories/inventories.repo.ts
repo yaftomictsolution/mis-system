@@ -48,6 +48,7 @@ type InventoryLocalPage<T> = {
 
 export type VendorInput = {
   name: string;
+  partner_type?: VendorRow["partner_type"];
   phone?: string | null;
   email?: string | null;
   address?: string | null;
@@ -382,8 +383,16 @@ async function getProjectDecorators(projectId: number | null): Promise<{
   };
 }
 
+function normalizePartnerType(value: unknown): NonNullable<VendorRow["partner_type"]> {
+  const normalized = String(value ?? "").trim().toLowerCase();
+  if (["contractor", "subcontractor", "service_provider", "other"].includes(normalized)) {
+    return normalized as NonNullable<VendorRow["partner_type"]>;
+  }
+  return "supplier";
+}
+
 function matchesVendorSearch(row: VendorRow, query: string): boolean {
-  return [row.name, row.phone, row.email, row.address, row.status].some((value) =>
+  return [row.name, row.partner_type, row.phone, row.email, row.address, row.status].some((value) =>
     String(value ?? "").toLowerCase().includes(query)
   );
 }
@@ -449,6 +458,7 @@ function sanitizeVendor(input: unknown): VendorRow {
     id: toRowId(record.id, uuid),
     uuid,
     name: trimText(record.name, 255),
+    partner_type: normalizePartnerType(record.partner_type),
     phone: trimOrNull(record.phone, 50),
     email: trimOrNull(record.email, 255),
     address: trimOrNull(record.address, 4000),
@@ -847,6 +857,7 @@ function validateCompanyAssetInput(input: CompanyAssetInput): void {
 function toVendorPayload(input: VendorInput): Obj {
   return {
     name: trimText(input.name, 255),
+    partner_type: normalizePartnerType(input.partner_type),
     phone: trimOrNull(input.phone, 50),
     email: trimOrNull(input.email, 255),
     address: trimOrNull(input.address, 4000),

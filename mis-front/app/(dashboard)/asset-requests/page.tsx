@@ -42,6 +42,7 @@ import {
 } from "@/modules/inventory-workflow/inventory-workflow.repo";
 import { projectsListLocal, projectsPullToLocal } from "@/modules/projects/projects.repo";
 import type { RootState } from "@/store/store";
+import { useLanguage } from "../../context/LanguageContext";
 
 type AssetRequestSyncEntity = "asset_requests" | "company_assets" | "projects" | "warehouses";
 type SyncCompleteDetail = { syncedAny?: boolean; cleaned?: boolean; entities?: string[] };
@@ -134,16 +135,17 @@ function normalizeQueueFilter(value: string | null): AssetRequestQueueFilter {
   return "all";
 }
 
-function statusBadge(status: string) {
-  if (isPendingApprovalStatus(status)) return <Badge color="amber">waiting approval</Badge>;
-  if (status === "approved") return <Badge color="blue">approved</Badge>;
-  if (status === "allocated") return <Badge color="emerald">allocated</Badge>;
-  if (status === "returned") return <Badge color="amber">returned</Badge>;
-  if (status === "rejected") return <Badge color="red">rejected</Badge>;
-  return <Badge color="slate">{status || "draft"}</Badge>;
+function statusBadge(status: string, tr: (text: string) => string) {
+  if (isPendingApprovalStatus(status)) return <Badge color="amber">{tr("Waiting Approval")}</Badge>;
+  if (status === "approved") return <Badge color="blue">{tr("Approved")}</Badge>;
+  if (status === "allocated") return <Badge color="emerald">{tr("Allocated")}</Badge>;
+  if (status === "returned") return <Badge color="amber">{tr("Returned")}</Badge>;
+  if (status === "rejected") return <Badge color="red">{tr("Rejected")}</Badge>;
+  return <Badge color="slate">{tr(status || "Draft")}</Badge>;
 }
 
 export default function AssetRequestsPage() {
+  const { isDari, tr } = useLanguage();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -235,12 +237,12 @@ export default function AssetRequestsPage() {
 
       await loadLocal();
       if (showFailureToast && pullFailed && rows.length === 0) {
-        notifyError("Unable to refresh asset requests from server. Using local data only.");
+        notifyError(tr("Unable to refresh asset requests from server. Using local data only."));
       }
     } finally {
       if (showLoader) setLoading(false);
     }
-  }, [loadLocal, rows.length]);
+  }, [loadLocal, rows.length, tr]);
 
   useEffect(() => {
     void refresh();
@@ -313,7 +315,7 @@ export default function AssetRequestsPage() {
 
   const tableRows = useMemo<AssetRequestTableRow[]>(() => rows.map((row) => ({
     ...row,
-    project_label: row.project_name || (row.project_id ? `Project ${row.project_id}` : "No project"),
+    project_label: row.project_name || (row.project_id ? `${tr("Project")} ${row.project_id}` : tr("No project")),
     requested_by_label: row.requested_by_name || row.requested_by_user_name || row.requested_by_employee_name || "-",
     search_assets: [
       row.requested_asset_code,
@@ -324,7 +326,7 @@ export default function AssetRequestsPage() {
       row.requested_by_user_name,
       row.requested_by_employee_name,
     ].filter(Boolean).join(" "),
-  })), [rows]);
+  })), [rows, tr]);
 
   const filteredTableRows = useMemo(() => {
     if (activeQueue === "waiting-approval") {
@@ -442,11 +444,11 @@ export default function AssetRequestsPage() {
       closeForm();
       await loadLocal();
     } catch (error: unknown) {
-      setFormError(error instanceof Error ? error.message : "Unable to save asset request.");
+      setFormError(error instanceof Error ? tr(error.message) : tr("Unable to save asset request."));
     } finally {
       setSaving(false);
     }
-  }, [closeForm, editing?.uuid, form, loadLocal, saving]);
+  }, [closeForm, editing?.uuid, form, loadLocal, saving, tr]);
 
   const submitAllocate = useCallback(async () => {
     if (!allocateTarget || saving) return;
@@ -464,11 +466,11 @@ export default function AssetRequestsPage() {
       closeAllocate();
       await loadLocal();
     } catch (error: unknown) {
-      setAllocateError(error instanceof Error ? error.message : "Unable to allocate asset request.");
+      setAllocateError(error instanceof Error ? tr(error.message) : tr("Unable to allocate asset request."));
     } finally {
       setSaving(false);
     }
-  }, [allocateForm, allocateTarget, closeAllocate, loadLocal, saving]);
+  }, [allocateForm, allocateTarget, closeAllocate, loadLocal, saving, tr]);
 
   const submitReturn = useCallback(async () => {
     if (!returnTarget || saving) return;
@@ -487,11 +489,11 @@ export default function AssetRequestsPage() {
       closeReturn();
       await loadLocal();
     } catch (error: unknown) {
-      setReturnError(error instanceof Error ? error.message : "Unable to return asset.");
+      setReturnError(error instanceof Error ? tr(error.message) : tr("Unable to return asset."));
     } finally {
       setSaving(false);
     }
-  }, [closeReturn, loadLocal, returnForm, returnTarget, saving]);
+  }, [closeReturn, loadLocal, returnForm, returnTarget, saving, tr]);
 
   const handleApprove = useCallback(async (row: AssetRequestRow) => {
     try {
@@ -512,7 +514,7 @@ export default function AssetRequestsPage() {
 
     const normalizedReason = rejectReason.trim();
     if (!normalizedReason) {
-      setRejectError("Rejection reason is required.");
+      setRejectError(tr("Rejection reason is required."));
       return;
     }
 
@@ -522,11 +524,11 @@ export default function AssetRequestsPage() {
       await handleReject(rejectTarget, normalizedReason);
       closeReject();
     } catch (error: unknown) {
-      setRejectError(error instanceof Error ? error.message : "Unable to reject asset request.");
+      setRejectError(error instanceof Error ? tr(error.message) : tr("Unable to reject asset request."));
     } finally {
       setSaving(false);
     }
-  }, [closeReject, handleReject, rejectReason, rejectTarget, saving]);
+  }, [closeReject, handleReject, rejectReason, rejectTarget, saving, tr]);
 
   const confirmDelete = useCallback(async () => {
     if (!pendingDelete) return;
@@ -551,7 +553,7 @@ export default function AssetRequestsPage() {
     { key: "assigned_asset_name", label: "Assigned Asset", render: (item) => item.assigned_asset_name || "-" },
     { key: "quantity_allocated", label: "Allocated Qty", render: (item) => String(item.quantity_allocated ?? "-") },
     { key: "project_label", label: "Project", render: (item) => item.project_label },
-    { key: "status", label: "Status", render: (item) => statusBadge(item.status) },
+    { key: "status", label: tr("Status"), render: (item) => statusBadge(item.status, tr) },
     { key: "requested_at", label: "Requested", render: (item) => toDateLabel(item.requested_at) },
     {
       key: "workflow",
@@ -563,44 +565,51 @@ export default function AssetRequestsPage() {
         return (
           <div className="flex flex-wrap justify-end gap-2">
             {canCreate && canEdit && (
-              <button type="button" onClick={() => openEdit(item)} className={`${actionBtn} border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100`}>Edit</button>
+              <button type="button" onClick={() => openEdit(item)} className={`${actionBtn} border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100`}>{tr("Edit")}</button>
             )}
             {canCreate && canDelete && (
-              <button type="button" onClick={() => setPendingDelete(item)} className={`${actionBtn} border border-red-200 bg-red-50 text-red-700 hover:bg-red-100`}>Delete</button>
+              <button type="button" onClick={() => setPendingDelete(item)} className={`${actionBtn} border border-red-200 bg-red-50 text-red-700 hover:bg-red-100`}>{tr("Delete")}</button>
             )}
             {canApprove && isPendingApprovalStatus(item.status) && (
               <>
-                <button type="button" onClick={() => setApproveTarget(item)} className={`${actionBtn} border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100`}>Approve</button>
-                <button type="button" onClick={() => openReject(item)} className={`${actionBtn} border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200`}>Reject</button>
+                <button type="button" onClick={() => setApproveTarget(item)} className={`${actionBtn} border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100`}>{tr("Approve")}</button>
+                <button type="button" onClick={() => openReject(item)} className={`${actionBtn} border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200`}>{tr("Reject")}</button>
               </>
             )}
             {canIssue && item.status === "approved" && (
-              <button type="button" onClick={() => openAllocate(item)} className={`${actionBtn} border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100`}>Allocate</button>
+              <button type="button" onClick={() => openAllocate(item)} className={`${actionBtn} border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100`}>{tr("Allocate")}</button>
             )}
             {canReturn && item.status === "allocated" && (
-              <button type="button" onClick={() => openReturn(item)} className={`${actionBtn} border border-purple-200 bg-purple-50 text-purple-700 hover:bg-purple-100`}>Return</button>
+              <button type="button" onClick={() => openReturn(item)} className={`${actionBtn} border border-purple-200 bg-purple-50 text-purple-700 hover:bg-purple-100`}>{tr("Return")}</button>
             )}
           </div>
         );
       },
     },
-  ], [assetTypeLabelByCode, canApprove, canCreate, canIssue, canReturn, openAllocate, openEdit, openReject, openReturn]);
+  ], [assetTypeLabelByCode, canApprove, canCreate, canIssue, canReturn, openAllocate, openEdit, openReject, openReturn, tr]);
 
   return (
     <RequirePermission permission={["asset_requests.view", "inventory.request"]}>
       <div className="mx-auto max-w-[1600px] p-6 lg:p-8">
-        <PageHeader title="Asset Requests" subtitle="Project managers request assets, admins approve them, storekeepers allocate them, and project managers handle returns.">
+        <PageHeader
+          title="Asset Requests"
+          subtitle={
+            isDari
+              ? "مدیران پروژه دارایی درخواست می‌کنند، مدیران تأیید می‌کنند، انبارداران آن را تخصیص می‌دهند، و مدیران پروژه بازگشت‌ها را مدیریت می‌کنند."
+              : "Project managers request assets, admins approve them, storekeepers allocate them, and project managers handle returns."
+          }
+        >
           <div className="flex flex-wrap gap-2">
-            <button type="button" onClick={() => { void refresh(); }} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]">Sync Requests</button>
-            <button type="button" onClick={() => setAssetTypeModalOpen(true)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]">Asset Types</button>
-            {canCreate && <button type="button" onClick={openCreate} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-700">Create Request</button>}
+            <button type="button" onClick={() => { void refresh(); }} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]">{tr("Sync Requests")}</button>
+            <button type="button" onClick={() => setAssetTypeModalOpen(true)} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]">{tr("Asset Types")}</button>
+            {canCreate && <button type="button" onClick={openCreate} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-700">{tr("Create Request")}</button>}
           </div>
         </PageHeader>
 
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-4">
           {[{ label: "Waiting Approval", value: summary.pending }, { label: "Approved", value: summary.approved }, { label: "Allocated", value: summary.allocated }, { label: "Returned", value: summary.returned }].map((card) => (
             <div key={card.label} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
-              <div className="text-sm font-medium text-slate-500">{card.label}</div>
+              <div className="text-sm font-medium text-slate-500">{tr(card.label)}</div>
               <div className="mt-2 text-3xl font-semibold text-slate-900 dark:text-white">{card.value}</div>
             </div>
           ))}
@@ -626,7 +635,7 @@ export default function AssetRequestsPage() {
                     : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50 dark:border-[#2a2a3e] dark:bg-[#12121a] dark:text-slate-300 dark:hover:bg-[#1a1a2e]"
                 }`}
               >
-                <span>{item.label}</span>
+                <span>{tr(item.label)}</span>
                 <span className="rounded-full bg-black/5 px-2 py-0.5 text-xs dark:bg-white/10">{item.count}</span>
               </button>
             );
@@ -645,31 +654,31 @@ export default function AssetRequestsPage() {
             renderExpandedRow={(row) => (
               <div className="space-y-4">
                 <div className="grid gap-3 md:grid-cols-4">
-                  <div><div className="text-xs uppercase tracking-wide text-slate-500">Project</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{row.project_label}</div></div>
-                  <div><div className="text-xs uppercase tracking-wide text-slate-500">Requested By</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{row.requested_by_label}</div></div>
-                  <div><div className="text-xs uppercase tracking-wide text-slate-500">Requested</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{toDateLabel(row.requested_at)}</div></div>
-                  <div><div className="text-xs uppercase tracking-wide text-slate-500">Approved At</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{toDateLabel(row.approved_at)}</div></div>
+                  <div><div className="text-xs uppercase tracking-wide text-slate-500">{tr("Project")}</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{row.project_label}</div></div>
+                  <div><div className="text-xs uppercase tracking-wide text-slate-500">{tr("Requested By")}</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{row.requested_by_label}</div></div>
+                  <div><div className="text-xs uppercase tracking-wide text-slate-500">{tr("Requested")}</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{toDateLabel(row.requested_at)}</div></div>
+                  <div><div className="text-xs uppercase tracking-wide text-slate-500">{tr("Approved At")}</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{toDateLabel(row.approved_at)}</div></div>
                 </div>
                 <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
-                  <div><div className="text-xs uppercase tracking-wide text-slate-500">Requested Asset</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{row.requested_asset_code ? `${row.requested_asset_code} - ${row.requested_asset_name}` : assetTypeLabelByCode.get(row.asset_type || "") || row.asset_type || "-"}</div></div>
-                  <div><div className="text-xs uppercase tracking-wide text-slate-500">Assigned Asset</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{row.assigned_asset_code ? `${row.assigned_asset_code} - ${row.assigned_asset_name}` : "-"}</div></div>
-                  <div><div className="text-xs uppercase tracking-wide text-slate-500">Assigned Date</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{toDateLabel(row.assigned_date)}</div></div>
-                  <div><div className="text-xs uppercase tracking-wide text-slate-500">Return Date</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{toDateLabel(row.return_date)}</div></div>
-                  <div><div className="text-xs uppercase tracking-wide text-slate-500">Requested Qty</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{row.quantity_requested ?? "-"}</div></div>
-                  <div><div className="text-xs uppercase tracking-wide text-slate-500">Assigned Qty</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{row.assigned_quantity ?? row.quantity_allocated ?? "-"}</div></div>
-                  <div><div className="text-xs uppercase tracking-wide text-slate-500">Assignment Status</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{row.assignment_status || "-"}</div></div>
-                  <div><div className="text-xs uppercase tracking-wide text-slate-500">Receipt</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{row.allocation_receipt_no || "-"}</div></div>
+                  <div><div className="text-xs uppercase tracking-wide text-slate-500">{tr("Requested Asset")}</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{row.requested_asset_code ? `${row.requested_asset_code} - ${row.requested_asset_name}` : assetTypeLabelByCode.get(row.asset_type || "") || row.asset_type || "-"}</div></div>
+                  <div><div className="text-xs uppercase tracking-wide text-slate-500">{tr("Assigned Asset")}</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{row.assigned_asset_code ? `${row.assigned_asset_code} - ${row.assigned_asset_name}` : "-"}</div></div>
+                  <div><div className="text-xs uppercase tracking-wide text-slate-500">{tr("Assigned Date")}</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{toDateLabel(row.assigned_date)}</div></div>
+                  <div><div className="text-xs uppercase tracking-wide text-slate-500">{tr("Return Date")}</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{toDateLabel(row.return_date)}</div></div>
+                  <div><div className="text-xs uppercase tracking-wide text-slate-500">{tr("Requested Qty")}</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{row.quantity_requested ?? "-"}</div></div>
+                  <div><div className="text-xs uppercase tracking-wide text-slate-500">{tr("Assigned Qty")}</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{row.assigned_quantity ?? row.quantity_allocated ?? "-"}</div></div>
+                  <div><div className="text-xs uppercase tracking-wide text-slate-500">{tr("Assignment Status")}</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{row.assignment_status || "-"}</div></div>
+                  <div><div className="text-xs uppercase tracking-wide text-slate-500">{tr("Receipt")}</div><div className="mt-1 font-medium text-slate-900 dark:text-white">{row.allocation_receipt_no || "-"}</div></div>
                 </div>
-                {row.reason && <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 dark:border-[#2a2a3e] dark:bg-[#12121a] dark:text-slate-300">Reason: {row.reason}</div>}
-                {row.rejection_reason && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-200">Rejection reason: {row.rejection_reason}</div>}
-                {row.notes && <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 dark:border-[#2a2a3e] dark:bg-[#12121a] dark:text-slate-300">Notes: {row.notes}</div>}
+                {row.reason && <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 dark:border-[#2a2a3e] dark:bg-[#12121a] dark:text-slate-300">{tr("Reason")}: {row.reason}</div>}
+                {row.rejection_reason && <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-200">{tr("Rejection Reason")}: {row.rejection_reason}</div>}
+                {row.notes && <div className="rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm text-slate-700 dark:border-[#2a2a3e] dark:bg-[#12121a] dark:text-slate-300">{tr("Notes")}: {row.notes}</div>}
               </div>
             )}
           />
         </div>
       </div>
 
-      <Modal isOpen={formOpen} onClose={closeForm} title={editing ? "Edit Asset Request" : "Create Asset Request"} size="lg">
+      <Modal isOpen={formOpen} onClose={closeForm} title={editing ? tr("Edit Asset Request") : tr("Create Asset Request")} size="lg">
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2 xl:grid-cols-3">
             <FormField
@@ -699,7 +708,7 @@ export default function AssetRequestsPage() {
                 onClick={() => setAssetTypeModalOpen(true)}
                 className="text-xs font-semibold text-blue-600 transition-colors hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300"
               >
-                Manage asset types
+                {tr("Manage asset types")}
               </button>
             </div>
             <FormField label="Requested Quantity" type="number" value={form.quantity_requested} onChange={(value) => setForm((prev) => ({ ...prev, quantity_requested: String(value) }))} required />
@@ -708,13 +717,13 @@ export default function AssetRequestsPage() {
           <FormField label="Notes" type="textarea" value={form.notes} onChange={(value) => setForm((prev) => ({ ...prev, notes: String(value) }))} rows={3} />
           {formError && <p className="text-sm text-red-600">{formError}</p>}
           <div className="flex justify-end gap-3">
-            <button type="button" onClick={closeForm} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]">Cancel</button>
-            <button type="button" disabled={saving} onClick={() => { void submitForm(); }} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60">{saving ? "Saving..." : editing ? "Update Request" : "Create Request"}</button>
+            <button type="button" onClick={closeForm} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]">{tr("Cancel")}</button>
+            <button type="button" disabled={saving} onClick={() => { void submitForm(); }} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60">{saving ? tr("Saving...") : editing ? tr("Update Request") : tr("Create Request")}</button>
           </div>
         </div>
       </Modal>
 
-      <Modal isOpen={allocateOpen} onClose={closeAllocate} title={allocateTarget ? `Allocate ${allocateTarget.request_no}` : "Allocate Asset"} size="lg">
+      <Modal isOpen={allocateOpen} onClose={closeAllocate} title={allocateTarget ? `${tr("Allocate")} ${allocateTarget.request_no}` : tr("Allocate Asset")} size="lg">
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <FormField label="Asset" type="select" value={allocateForm.asset_id} onChange={(value) => setAllocateForm((prev) => ({ ...prev, asset_id: String(value) }))} options={availableAssetOptions} required />
@@ -725,13 +734,13 @@ export default function AssetRequestsPage() {
           <FormField label="Notes" type="textarea" value={allocateForm.notes} onChange={(value) => setAllocateForm((prev) => ({ ...prev, notes: String(value) }))} rows={3} />
           {allocateError && <p className="text-sm text-red-600">{allocateError}</p>}
           <div className="flex justify-end gap-3">
-            <button type="button" onClick={closeAllocate} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]">Cancel</button>
-            <button type="button" disabled={saving} onClick={() => { void submitAllocate(); }} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60">{saving ? "Allocating..." : "Allocate Asset"}</button>
+            <button type="button" onClick={closeAllocate} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]">{tr("Cancel")}</button>
+            <button type="button" disabled={saving} onClick={() => { void submitAllocate(); }} className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-700 disabled:cursor-not-allowed disabled:opacity-60">{saving ? tr("Allocating...") : tr("Allocate Asset")}</button>
           </div>
         </div>
       </Modal>
 
-      <Modal isOpen={returnOpen} onClose={closeReturn} title={returnTarget ? `Return ${returnTarget.request_no}` : "Return Asset"} size="lg">
+      <Modal isOpen={returnOpen} onClose={closeReturn} title={returnTarget ? `${tr("Return")} ${returnTarget.request_no}` : tr("Return Asset")} size="lg">
         <div className="space-y-4">
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
             <FormField label="Return Date" type="date" value={returnForm.return_date} onChange={(value) => setReturnForm((prev) => ({ ...prev, return_date: String(value) }))} required />
@@ -751,16 +760,16 @@ export default function AssetRequestsPage() {
           <FormField label="Notes" type="textarea" value={returnForm.notes} onChange={(value) => setReturnForm((prev) => ({ ...prev, notes: String(value) }))} rows={3} />
           {returnError && <p className="text-sm text-red-600">{returnError}</p>}
           <div className="flex justify-end gap-3">
-            <button type="button" onClick={closeReturn} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]">Cancel</button>
-            <button type="button" disabled={saving} onClick={() => { void submitReturn(); }} className="rounded-lg bg-purple-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-purple-700 disabled:cursor-not-allowed disabled:opacity-60">{saving ? "Saving..." : "Return Asset"}</button>
+            <button type="button" onClick={closeReturn} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]">{tr("Cancel")}</button>
+            <button type="button" disabled={saving} onClick={() => { void submitReturn(); }} className="rounded-lg bg-purple-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-purple-700 disabled:cursor-not-allowed disabled:opacity-60">{saving ? tr("Saving...") : tr("Return Asset")}</button>
           </div>
         </div>
       </Modal>
 
-      <Modal isOpen={rejectOpen} onClose={closeReject} title={rejectTarget ? `Reject ${rejectTarget.request_no}` : "Reject Asset Request"} size="md">
+      <Modal isOpen={rejectOpen} onClose={closeReject} title={rejectTarget ? `${tr("Reject")} ${rejectTarget.request_no}` : tr("Reject Asset Request")} size="md">
         <div className="space-y-4">
           <p className="text-sm text-slate-600 dark:text-slate-300">
-            Enter the reason for rejection. The requester will see this reason when they review the rejected record.
+            {tr("Enter the reason for rejection. The requester will see this reason when they review the rejected record.")}
           </p>
           <FormField
             label="Rejection Reason"
@@ -772,8 +781,8 @@ export default function AssetRequestsPage() {
           />
           {rejectError && <p className="text-sm text-red-600">{rejectError}</p>}
           <div className="flex justify-end gap-3">
-            <button type="button" onClick={closeReject} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]">Cancel</button>
-            <button type="button" disabled={saving} onClick={() => { void submitReject(); }} className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60">{saving ? "Rejecting..." : "Reject Request"}</button>
+            <button type="button" onClick={closeReject} className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]">{tr("Cancel")}</button>
+            <button type="button" disabled={saving} onClick={() => { void submitReject(); }} className="rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-red-700 disabled:cursor-not-allowed disabled:opacity-60">{saving ? tr("Rejecting...") : tr("Reject Request")}</button>
           </div>
         </div>
       </Modal>
@@ -786,9 +795,9 @@ export default function AssetRequestsPage() {
             void handleApprove(approveTarget);
           }
         }}
-        title="Approve Asset Request"
-        message={`Approve asset request ${approveTarget?.request_no ?? ""}?`}
-        confirmLabel="Approve"
+        title={tr("Approve Asset Request")}
+        message={`${tr("Approve asset request")} ${approveTarget?.request_no ?? ""}?`}
+        confirmLabel={tr("Approve")}
         confirmVariant="success"
       />
 
@@ -796,8 +805,8 @@ export default function AssetRequestsPage() {
         isOpen={Boolean(pendingDelete)}
         onClose={() => setPendingDelete(null)}
         onConfirm={() => { void confirmDelete(); }}
-        title="Delete Asset Request"
-        message="Are you sure you want to delete this asset request?"
+        title={tr("Delete Asset Request")}
+        message={tr("Are you sure you want to delete this asset request?")}
       />
 
       <AssetTypeManagerModal

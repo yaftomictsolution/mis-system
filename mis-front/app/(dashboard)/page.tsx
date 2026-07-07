@@ -3,6 +3,7 @@
 import Link from 'next/link'
 import { motion } from 'framer-motion'
 import { useSelector } from 'react-redux'
+import { useEffect } from 'react'
 
 import {
   Building2,
@@ -22,8 +23,10 @@ import { RecentSalesTable } from '@/components/dashboard/RecentSalesTable'
 import { ApprovalsList } from '@/components/dashboard/ApprovalsList'
 import { ProjectProgress } from '@/components/dashboard/ProjectProgress'
 import { useDashboardData, type DashboardApprovalQueue } from '@/components/dashboard/useDashboardData'
+import { translateUiText } from '@/lib/uiTranslations'
 import { hasAnyRole } from '@/lib/permissions'
 import type { RootState } from '@/store/store'
+import { useLanguage } from '../context/LanguageContext'
 
 const activityColors: Record<string, string> = {
   sale: 'border-amber-500 shadow-[0_0_8px_rgba(245,158,11,0.4)]',
@@ -86,14 +89,38 @@ function getPreferredQueueKey(
 export default function DashboardHome() {
   const dashboard = useDashboardData()
   const user = useSelector((state: RootState) => state.auth.user)
-  const today = new Date().toLocaleDateString('en-US', { weekday: 'long', year: 'numeric', month: 'long', day: 'numeric' })
+  const { language, isDari } = useLanguage()
+  const today = new Intl.DateTimeFormat(language === 'dari' ? 'fa-AF' : 'en-US', {
+    weekday: 'long',
+    year: 'numeric',
+    month: 'long',
+    day: 'numeric',
+  }).format(new Date())
   const displayName = toDisplayName(user)
-  const revenueTrend = buildTrend(dashboard.summary.currentMonthRevenue, dashboard.summary.previousMonthRevenue)
+  const cashflowTrend = buildTrend(dashboard.summary.currentMonthNetCashflow, dashboard.summary.previousMonthNetCashflow)
   const preferredQueueKey = getPreferredQueueKey(user, dashboard.approvalQueues)
   const primaryQueue = dashboard.approvalQueues.find((queue) => queue.key === preferredQueueKey) ?? dashboard.approvalQueues[0]
   const workflowCount = primaryQueue?.count ?? dashboard.summary.pendingApprovals
-  const workflowSubtitle = primaryQueue?.helperText || (workflowCount ? 'Items are waiting for your next action.' : 'No workflow items are waiting.')
+  const workflowSubtitle = translateUiText(
+    primaryQueue?.helperText || (workflowCount ? 'Items are waiting for your next action.' : 'No workflow items are waiting.'),
+    isDari,
+  )
   const workflowHref = primaryQueue?.items[0]?.href || (primaryQueue?.key === 'finance' ? '/purchase-requests' : primaryQueue?.key === 'storekeeper' ? '/inventory-requests' : '/apartment-sales')
+
+  useEffect(() => {
+    const pathname = window.location.pathname
+    const financialMatch = pathname.match(/^\/apartment-sales\/([^/]+)\/financial\/?$/)
+    if (financialMatch?.[1]) {
+      window.location.replace(`/apartment-sale-financial?uuid=${encodeURIComponent(decodeURIComponent(financialMatch[1]))}`)
+      return
+    }
+
+    const printMatch = pathname.match(/^\/print\/apartment-sales\/([^/]+)\/(bill|sale|deed)\/?$/)
+    if (printMatch?.[1]) {
+      const target = printMatch[2] === 'deed' ? '/print/apartment-sale-deed' : '/print/apartment-sale-bill'
+      window.location.replace(`${target}?uuid=${encodeURIComponent(decodeURIComponent(printMatch[1]))}`)
+    }
+  }, [])
 
   return (
     <div className="relative p-4 lg:p-8 max-w-[1600px] mx-auto space-y-8 min-h-full">
@@ -103,7 +130,7 @@ export default function DashboardHome() {
         <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
           <div>
             <motion.h1 initial={{ opacity: 0, x: -20 }} animate={{ opacity: 1, x: 0 }} transition={{ duration: 0.5 }} className="text-2xl sm:text-3xl font-bold text-slate-900 dark:text-white tracking-tight">
-              Welcome back, {displayName}
+              {translateUiText('Welcome back', isDari)}, {displayName}
             </motion.h1>
             <motion.p initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ delay: 0.2 }} className="text-slate-500 mt-1 font-mono text-sm">
               {today}
@@ -117,45 +144,48 @@ export default function DashboardHome() {
               }}
               className="px-4 py-2 bg-white dark:bg-[#1a1a2e] border border-slate-200 dark:border-[#2a2a3e] rounded-lg text-sm font-medium text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-slate-50 dark:hover:bg-[#2a2a3e] transition-colors shadow-sm"
             >
-              {dashboard.loading ? 'Refreshing...' : 'Refresh Data'}
+              {dashboard.loading ? translateUiText('Refreshing...', isDari) : translateUiText('Refresh Data', isDari)}
             </button>
             <Link href="/apartment-sales" className="px-4 py-2 bg-amber-500 text-white rounded-lg text-sm font-medium hover:bg-amber-600 transition-colors shadow-lg shadow-amber-500/20 border border-amber-400/50 flex items-center gap-2">
-              <Plus size={16} /> New Sale
+              <Plus size={16} /> {translateUiText('New Sale', isDari)}
             </Link>
           </motion.div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4 lg:gap-6">
           <StatCard
-            title="Total Apartments"
+            title={translateUiText('Total Apartments', isDari)}
             value={dashboard.summary.totalApartments}
-            subtitle={`${dashboard.summary.availableApartments} Available - ${dashboard.summary.soldApartments} Sold`}
+            subtitle={translateUiText(`${dashboard.summary.availableApartments} Available - ${dashboard.summary.soldApartments} Sold`, isDari)}
             icon={Building2}
             color="blue"
             delay={0.1}
             to="/apartments"
           />
           <StatCard
-            title="Total Customers"
+            title={translateUiText('Total Customers', isDari)}
             value={dashboard.summary.totalCustomers}
-            subtitle={`${dashboard.recentSales.length} recent sales linked`}
+            subtitle={translateUiText(`${dashboard.recentSales.length} recent sales linked`, isDari)}
             icon={Users}
             color="amber"
             delay={0.2}
             to="/customers"
           />
           <StatCard
-            title="Total Revenue"
-            value={formatCurrencyShort(dashboard.summary.totalRevenue)}
-            subtitle={`This month: ${formatCurrencyShort(dashboard.summary.currentMonthRevenue)}`}
+            title={translateUiText('Income vs Outcome', isDari)}
+            value={formatCurrencyShort(dashboard.summary.netCashflow)}
+            subtitle={translateUiText(
+              `Income ${formatCurrencyShort(dashboard.summary.totalRevenue)} - Expense ${formatCurrencyShort(dashboard.summary.totalExpenses)}`,
+              isDari,
+            )}
             icon={TrendingUp}
             color="emerald"
-            trend={revenueTrend}
+            trend={cashflowTrend}
             delay={0.3}
-            to="/apartment-sales"
+            to="/expenses"
           />
           <StatCard
-            title={primaryQueue ? `${primaryQueue.label} Queue` : 'Pending Approvals'}
+            title={primaryQueue ? `${translateUiText(primaryQueue.label, isDari)} ${translateUiText('Queue', isDari)}` : translateUiText('Pending Approvals', isDari)}
             value={workflowCount}
             subtitle={workflowSubtitle}
             icon={ClipboardCheck}
@@ -167,27 +197,27 @@ export default function DashboardHome() {
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4 lg:gap-6">
           <StatCard
-            title="Overdue Installments"
+            title={translateUiText('Overdue Installments', isDari)}
             value={dashboard.summary.overdueInstallments}
-            subtitle={`Total value: ${formatCurrencyShort(dashboard.summary.overdueAmount)}`}
+            subtitle={isDari ? `مجموع مبلغ: ${formatCurrencyShort(dashboard.summary.overdueAmount)}` : `Total value: ${formatCurrencyShort(dashboard.summary.overdueAmount)}`}
             icon={AlertTriangle}
             color="red"
             delay={0.5}
             to="/installments"
           />
           <StatCard
-            title="Municipality Pending"
+            title={translateUiText('Municipality Pending', isDari)}
             value={formatCurrencyShort(dashboard.summary.municipalityPending)}
-            subtitle={`${dashboard.summary.municipalityPendingCount} records awaiting settlement`}
+            subtitle={translateUiText(`${dashboard.summary.municipalityPendingCount} records awaiting settlement`, isDari)}
             icon={Landmark}
             color="purple"
             delay={0.6}
             to="/apartment-sales"
           />
           <StatCard
-            title="Active Rentals"
+            title={translateUiText('Active Rentals', isDari)}
             value={dashboard.summary.activeRentals}
-            subtitle={`${dashboard.summary.rentalsDueSoon} payments due within 7 days`}
+            subtitle={translateUiText(`${dashboard.summary.rentalsDueSoon} payments due within 7 days`, isDari)}
             icon={FolderKanban}
             color="slate"
             delay={0.7}
@@ -196,13 +226,13 @@ export default function DashboardHome() {
         </div>
 
         {dashboard.assetRequestQueueCards.length > 0 && (
-          <div className="space-y-4">
-            <div className="flex items-center justify-between gap-3">
-              <div>
-                <h2 className="text-lg font-semibold text-slate-900 dark:text-white">Asset Request Queue</h2>
-                <p className="text-sm text-slate-500 dark:text-slate-400">Dedicated approval and allocation shortcuts for asset workflow only.</p>
+            <div className="space-y-4">
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <h2 className="text-lg font-semibold text-slate-900 dark:text-white">{translateUiText('Asset Request Queue', isDari)}</h2>
+                  <p className="text-sm text-slate-500 dark:text-slate-400">{translateUiText('Dedicated approval and allocation shortcuts for asset workflow only.', isDari)}</p>
+                </div>
               </div>
-            </div>
             <div className="grid grid-cols-1 md:grid-cols-3 gap-4 lg:gap-6">
               {dashboard.assetRequestQueueCards.map((card, index) => {
                 const icon = assetQueueIconMap[card.id]
@@ -235,30 +265,30 @@ export default function DashboardHome() {
 
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
           <div className="lg:col-span-1">
-            <ProjectProgress title="Rental Portfolio" items={dashboard.progressItems} viewAllHref="/rentals" />
+            <ProjectProgress title={translateUiText('Rental Portfolio', isDari)} items={dashboard.progressItems} viewAllHref="/rentals" />
           </div>
           <div className="lg:col-span-2">
             <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.5, delay: 0.7 }} className="bg-white dark:bg-[#12121a] rounded-xl shadow-sm dark:shadow-lg border border-slate-200 dark:border-[#2a2a3e] p-6 h-full">
               <div className="flex items-center justify-between mb-5">
                 <div className="flex items-center gap-2">
                   <Zap size={18} className="text-amber-500" />
-                  <h3 className="text-lg font-semibold text-slate-900 dark:text-white">Recent Activity</h3>
+                  <h3 className="text-lg font-semibold text-slate-900 dark:text-white">{translateUiText('Recent Activity', isDari)}</h3>
                 </div>
-                <span className="text-xs text-slate-500 font-mono">Local snapshot</span>
+                <span className="text-xs text-slate-500 font-mono">{translateUiText('Local snapshot', isDari)}</span>
               </div>
               <motion.div variants={stagger} initial="hidden" animate="show" className="space-y-5 relative before:absolute before:inset-y-0 before:left-[7px] before:w-0.5 before:bg-slate-200 dark:before:bg-[#2a2a3e]">
                 {dashboard.activities.length ? (
                   dashboard.activities.map((activity) => (
                     <motion.div key={activity.id} variants={fadeUp} className="relative pl-8 group cursor-default">
                       <div className={`absolute left-0 top-1 w-4 h-4 rounded-full bg-white dark:bg-[#12121a] border-2 ${activityColors[activity.type]} group-hover:scale-125 transition-transform duration-200`} />
-                      <p className="text-sm text-slate-600 dark:text-slate-300 group-hover:text-slate-900 dark:group-hover:text-white transition-colors leading-relaxed">{activity.text}</p>
+                      <p className="text-sm text-slate-600 dark:text-slate-300 group-hover:text-slate-900 dark:group-hover:text-white transition-colors leading-relaxed">{translateUiText(activity.text, isDari)}</p>
                       <p className="text-xs text-slate-400 mt-1 font-mono">{activity.user} - {activity.time}</p>
                     </motion.div>
                   ))
                 ) : (
                   <motion.div variants={fadeUp} className="relative pl-8">
                     <div className="absolute left-0 top-1 w-4 h-4 rounded-full bg-white dark:bg-[#12121a] border-2 border-slate-300 dark:border-[#2a2a3e]" />
-                    <p className="text-sm text-slate-500 dark:text-slate-400">No recent activity available yet.</p>
+                    <p className="text-sm text-slate-500 dark:text-slate-400">{translateUiText('No recent activity available yet.', isDari)}</p>
                   </motion.div>
                 )}
               </motion.div>
@@ -270,7 +300,7 @@ export default function DashboardHome() {
           {dashboard.metrics.map((metric, i) => (
             <motion.div key={metric.label} variants={fadeUp} className="bg-white dark:bg-[#12121a] border border-slate-200 dark:border-[#2a2a3e] p-4 rounded-xl shadow-sm">
               <div className="flex justify-between items-end mb-3">
-                <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">{metric.label}</span>
+                <span className="text-[10px] text-slate-500 font-bold uppercase tracking-wider">{translateUiText(metric.label, isDari)}</span>
                 <span className={`text-xl font-mono font-bold ${metric.color}`}>{metric.value}</span>
               </div>
               <div className="w-full h-1.5 bg-slate-100 dark:bg-[#1a1a2e] rounded-full overflow-hidden">

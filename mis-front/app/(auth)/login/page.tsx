@@ -5,7 +5,9 @@ import { useDispatch, useSelector } from "react-redux";
 import type { AppDispatch, RootState } from "@/store/store";
 import { login, hydrateAuth } from "@/store/auth/authSlice";
 import { computeCredHash } from "@/lib/crypto";
+import { findOfflineAccount } from "@/store/auth/offlineAccounts";
 import { isOfflineAccessExpired, isOfflineSystemBlocked } from "@/modules/offline-policy/offline-policy.repo";
+import { runSyncOnce } from "@/sync/syncEngine";
 import { ArrowRight, Building2, Eye, EyeOff, LockKeyhole, Mail } from "lucide-react";
 
 function normalizeRedirectPath(raw: string | null): string | null {
@@ -62,8 +64,8 @@ function LoginPageContent() {
   const { status, error } = useSelector((s: RootState) => s.auth);
   const redirectTarget = normalizeRedirectPath(searchParams.get("redirect"));
 
-  const [email, setEmail] = useState("admin@example.com");
-  const [password, setPassword] = useState("password123");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
 
   const rejectLogin = (message: string) => {
@@ -119,7 +121,8 @@ function LoginPageContent() {
       return false;
     }
 
-    const storedHash = localStorage.getItem("cred_hash");
+    const offlineAccount = findOfflineAccount(email);
+    const storedHash = offlineAccount?.cred_hash ?? localStorage.getItem("cred_hash");
     if (!storedHash) {
       rejectLogin("No offline credentials stored");
       return false;
@@ -132,8 +135,8 @@ function LoginPageContent() {
         return false;
       }
 
-      const storedToken = localStorage.getItem("token") || localStorage.getItem("offline_token");
-      const storedUserRaw = localStorage.getItem("user") || localStorage.getItem("offline_user");
+      const storedToken = offlineAccount?.token ?? localStorage.getItem("token") ?? localStorage.getItem("offline_token");
+      const storedUserRaw = offlineAccount ? JSON.stringify(offlineAccount.user) : localStorage.getItem("user") ?? localStorage.getItem("offline_user");
 
       if (!storedToken && !storedUserRaw) {
         rejectLogin("Offline login failed");
@@ -160,14 +163,22 @@ function LoginPageContent() {
     }
   };
 
-  const tryOnlineLogin = async (): Promise<boolean> => {
+  const tryOnlineLogin = async (): Promise<{ ok: boolean; allowOfflineFallback: boolean }> => {
     try {
       const result = await dispatch(login({ email, password }));
-      if (!login.fulfilled.match(result)) return false;
+      if (!login.fulfilled.match(result)) {
+        return {
+          ok: false,
+          allowOfflineFallback: Boolean(login.rejected.match(result) && result.payload?.allowOfflineFallback),
+        };
+      }
+      void runSyncOnce().catch((error) => {
+        console.warn("Initial sync after login failed", error);
+      });
       router.replace(resolveDefaultRoute(result.payload.user));
-      return true;
+      return { ok: true, allowOfflineFallback: false };
     } catch {
-      return false;
+      return { ok: false, allowOfflineFallback: true };
     }
   };
 
@@ -179,8 +190,8 @@ function LoginPageContent() {
       return;
     }
 
-    const onlineOk = await tryOnlineLogin();
-    if (!onlineOk) {
+    const onlineResult = await tryOnlineLogin();
+    if (!onlineResult.ok && onlineResult.allowOfflineFallback) {
       await tryOfflineLogin();
     }
   };

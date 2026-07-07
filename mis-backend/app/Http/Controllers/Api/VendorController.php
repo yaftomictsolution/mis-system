@@ -113,6 +113,7 @@ class VendorController extends Controller
 
         $vendor->fill([
             'name' => trim((string) $data['name']),
+            'partner_type' => $this->normalizePartnerType((string) ($data['partner_type'] ?? 'supplier')),
             'phone' => isset($data['phone']) ? trim((string) $data['phone']) ?: null : null,
             'email' => isset($data['email']) ? trim((string) $data['email']) ?: null : null,
             'address' => isset($data['address']) ? trim((string) $data['address']) ?: null : null,
@@ -135,6 +136,7 @@ class VendorController extends Controller
         $data = $request->validated();
         $vendor->fill([
             'name' => trim((string) $data['name']),
+            'partner_type' => $this->normalizePartnerType((string) ($data['partner_type'] ?? $vendor->partner_type ?? 'supplier')),
             'phone' => isset($data['phone']) ? trim((string) $data['phone']) ?: null : null,
             'email' => isset($data['email']) ? trim((string) $data['email']) ?: null : null,
             'address' => isset($data['address']) ? trim((string) $data['address']) ?: null : null,
@@ -190,6 +192,7 @@ class VendorController extends Controller
             'id' => $vendor->id,
             'uuid' => $vendor->uuid,
             'name' => $vendor->name,
+            'partner_type' => $vendor->partner_type ?: 'supplier',
             'phone' => $vendor->phone,
             'email' => $vendor->email,
             'address' => $vendor->address,
@@ -203,5 +206,14 @@ class VendorController extends Controller
     private function normalizeStatus(string $value): string
     {
         return strtolower(trim($value)) === 'inactive' ? 'inactive' : 'active';
+    }
+
+    private function normalizePartnerType(string $value): string
+    {
+        $normalized = strtolower(trim($value));
+
+        return in_array($normalized, ['contractor', 'subcontractor', 'service_provider', 'other'], true)
+            ? $normalized
+            : 'supplier';
     }
 }

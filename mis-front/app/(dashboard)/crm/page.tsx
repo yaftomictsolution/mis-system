@@ -16,6 +16,7 @@ import {
   type CrmReminderRunStats,
 } from "@/modules/crm/crm.repo";
 import { customersListLocal, customersPullToLocal } from "@/modules/customers/customers.repo";
+import { useLanguage } from "../../context/LanguageContext";
 
 type CustomerOption = {
   id: number;
@@ -29,6 +30,7 @@ const EMPTY_FORM: CrmFormData = {
 };
 
 export default function CrmPage() {
+  const { tr } = useLanguage();
   const [form, setForm] = useState<CrmFormData>(EMPTY_FORM);
   const [customers, setCustomers] = useState<CustomerOption[]>([]);
   const [rows, setRows] = useState<CrmMessageRow[]>([]);
@@ -90,11 +92,11 @@ export default function CrmPage() {
     const customerId = Number(form.customer_id);
     const messageType = form.message_type.trim();
     if (!customerId) {
-      notifyError("Please select customer.");
+      notifyError(tr("Please select customer."));
       return;
     }
     if (!messageType) {
-      notifyError("Message type is required.");
+      notifyError(tr("Message type is required."));
       return;
     }
 
@@ -105,26 +107,26 @@ export default function CrmPage() {
         channel: form.channel,
         message_type: messageType,
       });
-      notifySuccess(saved.local_only ? "CRM message queued offline. It will send when online." : "CRM message sent.");
+      notifySuccess(saved.local_only ? tr("CRM message queued offline. It will send when online.") : tr("CRM message sent."));
       setForm((prev) => ({ ...prev, message_type: "installment_due" }));
       await loadMessages();
     } catch (error: unknown) {
-      notifyError(error instanceof Error ? error.message : "Failed to send CRM message.");
+      notifyError(error instanceof Error ? tr(error.message) : tr("Failed to send CRM message."));
     } finally {
       setSaving(false);
     }
-  }, [form, loadMessages, saving]);
+  }, [form, loadMessages, saving, tr]);
 
   const handleRetry = useCallback(async (row: CrmMessageRow) => {
     if (row.status !== "failed") return;
     try {
       const saved = await crmMessageRetry(row.id);
-      notifySuccess(saved.local_only ? "CRM retry queued offline." : "CRM message retried.");
+      notifySuccess(saved.local_only ? tr("CRM retry queued offline.") : tr("CRM message retried."));
       await loadMessages();
     } catch (error: unknown) {
-      notifyError(error instanceof Error ? error.message : "Retry failed.");
+      notifyError(error instanceof Error ? tr(error.message) : tr("Retry failed."));
     }
-  }, [loadMessages]);
+  }, [loadMessages, tr]);
 
   const handleRunReminderNow = useCallback(async () => {
     if (runningReminder) return;
@@ -132,19 +134,19 @@ export default function CrmPage() {
     try {
       const stats = await crmRunInstallmentReminders(10);
       setLastRun(stats);
-      notifySuccess(`Reminder run complete. Sent: ${stats.sent}, Failed: ${stats.failed}.`);
+      notifySuccess(`${tr("Reminder run complete.")} ${tr("Sent")}: ${stats.sent}, ${tr("Failed")}: ${stats.failed}.`);
       await loadMessages();
     } catch (error: unknown) {
-      notifyError(error instanceof Error ? error.message : "Failed to run reminders.");
+      notifyError(error instanceof Error ? tr(error.message) : tr("Failed to run reminders."));
     } finally {
       setRunningReminder(false);
     }
-  }, [loadMessages, runningReminder]);
+  }, [loadMessages, runningReminder, tr]);
 
   return (
     <RequirePermission permission="customers.view">
       <div className="mx-auto max-w-[1600px] space-y-6 p-6 lg:p-8">
-        <PageHeader title="CRM" subtitle={`Send email/SMS and track delivery logs (${customerCount} customers)`}>
+        <PageHeader title="CRM" subtitle={`${tr("Send email/SMS and track delivery logs")} (${customerCount} ${tr(customerCount === 1 ? "customer" : "customers")})`}>
           <button
             type="button"
             onClick={() => {
@@ -153,13 +155,13 @@ export default function CrmPage() {
             disabled={runningReminder}
             className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-700 disabled:opacity-60"
           >
-            {runningReminder ? "Running..." : "Run 10-Day Reminder Now"}
+            {runningReminder ? tr("Running...") : tr("Run 10-Day Reminder Now")}
           </button>
         </PageHeader>
 
         {lastRun && (
           <div className="rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-sm text-emerald-800">
-            {`Last run -> Checked: ${lastRun.checked}, Attempted: ${lastRun.attempted}, Sent: ${lastRun.sent}, Failed: ${lastRun.failed}, Skipped: ${lastRun.skipped}`}
+            {`${tr("Last run")} -> ${tr("Checked")}: ${lastRun.checked}, ${tr("Attempted")}: ${lastRun.attempted}, ${tr("Sent")}: ${lastRun.sent}, ${tr("Failed")}: ${lastRun.failed}, ${tr("Skipped")}: ${lastRun.skipped}`}
           </div>
         )}
 

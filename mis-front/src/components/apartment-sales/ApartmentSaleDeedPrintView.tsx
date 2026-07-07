@@ -1,6 +1,7 @@
 ﻿"use client";
 
 import { useMemo, type ReactNode } from "react";
+import { useLanguage } from "../../../app/context/LanguageContext";
 import type {
   ApartmentRow,
   ApartmentSaleFinancialRow,
@@ -242,6 +243,7 @@ export default function ApartmentSaleDeedPrintView({
   financial,
   customerDocuments = [],
 }: Props) {
+  const { isDari, t } = useLanguage();
   const buyerPhoto = useMemo(() => pickLatestDocument(customerDocuments, ["customer_image"]), [customerDocuments]);
   const representativePhoto = useMemo(
     () => pickLatestDocument(customerDocuments, ["customer_representative_image"]),
@@ -410,7 +412,7 @@ export default function ApartmentSaleDeedPrintView({
         <div className="mx-auto mb-4 flex max-w-[900px] items-center justify-between gap-3 print:hidden">
           <div className="text-right">
             <div className="text-lg text-slate-900" style={{ fontFamily: FONT_STACK_BOLD, fontWeight: 700 }}>
-              سند توزیع آپارتمان
+              {isDari ? "سند توزیع آپارتمان" : "Apartment Ownership Deed"}
             </div>
             <div className="text-sm text-slate-500" style={{ fontFamily: FONT_STACK_REGULAR }}>
               {formNumber}
@@ -422,14 +424,14 @@ export default function ApartmentSaleDeedPrintView({
               onClick={() => window.print()}
               className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
             >
-              Print
+              {t("print", "Print")}
             </button>
             <button
               type="button"
               onClick={() => window.close()}
               className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
             >
-              Close
+              {t("close", "Close")}
             </button>
           </div>
         </div>

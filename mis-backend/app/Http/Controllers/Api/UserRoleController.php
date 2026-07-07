@@ -6,17 +6,20 @@ use App\Http\Controllers\Controller;
 use App\Models\Roles;
 use App\Http\Requests\RoleValidation;
 use App\Support\PermanentDeleteDependencyInspector;
+use App\Support\PermissionCatalogSyncer;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Support\Arr;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Config;
 use Illuminate\Support\Str;
 use Spatie\Permission\Models\Permission;
+use Spatie\Permission\PermissionRegistrar;
 
 class UserRoleController extends Controller
 {
     public function permissionOptions(): JsonResponse
     {
+        PermissionCatalogSyncer::sync('web');
         
         $configured = Config::get('permission.permissions');
         $fromConfig = collect();
@@ -161,6 +164,7 @@ class UserRoleController extends Controller
         } elseif ($hasPermissionsField) {
             $role->syncPermissions([]);
         }
+        $this->forgetPermissionCache();
 
         return response()->json([
             'data' => $this->UserRolePayload($role->fresh()->loadMissing('permissions')),
@@ -186,6 +190,7 @@ class UserRoleController extends Controller
         } elseif ($hasPermissionsField) {
             $role->syncPermissions([]);
         }
+        $this->forgetPermissionCache();
 
         return response()->json([
             'data' => $this->UserRolePayload($role->fresh()->loadMissing('permissions')),
@@ -197,6 +202,7 @@ class UserRoleController extends Controller
         $role = Roles::withTrashed()->where('uuid', $uuid)->first();
         if ($role && ! $role->trashed()) {
             $role->delete();
+            $this->forgetPermissionCache();
         }
 
         return response()->json([
@@ -215,6 +221,7 @@ class UserRoleController extends Controller
 
         try {
             $role->forceDelete();
+            $this->forgetPermissionCache();
         } catch (\Throwable $e) {
             report($e);
 
@@ -229,6 +236,11 @@ class UserRoleController extends Controller
         ]);
     }
 
+
+    private function forgetPermissionCache(): void
+    {
+        app(PermissionRegistrar::class)->forgetCachedPermissions();
+    }
 
     private function UserRolePayload(Roles $role): array
     {
@@ -258,5 +270,4 @@ class UserRoleController extends Controller
     }
 
 }
-
 

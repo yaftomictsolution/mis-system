@@ -2,6 +2,7 @@ import { createAsyncThunk, createSlice, type PayloadAction } from "@reduxjs/tool
 import { api, clearPersistedAuthSession, isOfflineSessionToken } from "@/lib/api";
 import { computeCredHash } from "@/lib/crypto";
 import { buildDeviceName } from "@/lib/device";
+import { clearOfflineAccounts, saveOfflineAccount } from "@/store/auth/offlineAccounts";
 import {
   clearLastEnforcedOfflineDeadline,
   isOfflineAccessExpired,
@@ -30,6 +31,11 @@ type AuthState = {
   hydrated: boolean;
   status: "idle" | "loading" | "failed";
   error: string | null;
+};
+
+type LoginRejectValue = {
+  message: string;
+  allowOfflineFallback: boolean;
 };
 
 const initialState: AuthState = {
@@ -63,7 +69,7 @@ function resetAuthState(state: AuthState): void {
 export const login = createAsyncThunk<
   { token: string; user: User },
   { email: string; password: string },
-  { rejectValue: string }
+  { rejectValue: LoginRejectValue }
 >("auth/login", async ({ email, password }, thunkAPI) => {
   try {
     const res = await api.post("/api/auth/login", {
@@ -86,6 +92,7 @@ export const login = createAsyncThunk<
       const hash = await computeCredHash(email, password);
       localStorage.setItem("cred_hash", hash);
       localStorage.setItem("offline_token", token);
+      saveOfflineAccount(email, hash, token, user);
     } catch (error) {
       console.warn("computeCredHash failed", error);
     }
@@ -107,7 +114,18 @@ export const login = createAsyncThunk<
 
     return { token, user };
   } catch (error: unknown) {
-    return thunkAPI.rejectWithValue(extractApiMessage(error, "Login failed"));
+    const statusCode =
+      typeof error === "object" && error !== null
+        ? (error as { response?: { status?: number } }).response?.status ?? null
+        : null;
+
+    const allowOfflineFallback =
+      statusCode === null || (typeof statusCode === "number" && statusCode >= 500);
+
+    return thunkAPI.rejectWithValue({
+      message: extractApiMessage(error, "Login failed"),
+      allowOfflineFallback,
+    });
   }
 });
 
@@ -157,6 +175,7 @@ const authSlice = createSlice({
       localStorage.removeItem("cred_hash");
       localStorage.removeItem("offline_token");
       localStorage.removeItem("offline_user");
+      clearOfflineAccounts();
     },
   },
   extraReducers(builder) {
@@ -174,7 +193,7 @@ const authSlice = createSlice({
       .addCase(login.rejected, (state, action) => {
         state.status = "failed";
         state.hydrated = true;
-        state.error = action.payload ?? action.error.message ?? "Login failed";
+        state.error = action.payload?.message ?? action.error.message ?? "Login failed";
       })
       .addCase(fetchMe.fulfilled, (state, action) => {
         state.hydrated = true;

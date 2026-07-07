@@ -3,16 +3,15 @@
 import { useEffect } from "react";
 
 const SW_ENABLED =
-  process.env.NODE_ENV === "production" || process.env.NEXT_PUBLIC_ENABLE_SW === "true";
+  process.env.NEXT_PUBLIC_ENABLE_SW === "true" &&
+  (process.env.NODE_ENV === "production" || process.env.NEXT_PUBLIC_ENABLE_SW_IN_DEV === "true");
 const SW_CONTROLLED_RELOAD_KEY = "mis_sw_controlled_reload_v1";
-
-type WorkboxLike = {
-  register: () => Promise<ServiceWorkerRegistration>;
-};
+const SW_SCRIPT_VERSION = process.env.NEXT_PUBLIC_APP_CACHE_VERSION?.trim() || "dev";
+const SW_SCRIPT_URL = `/sw.js?v=${encodeURIComponent(SW_SCRIPT_VERSION)}`;
 
 async function hasReachableWorkboxScript(): Promise<boolean> {
   try {
-    const swRes = await fetch("/sw.js", { cache: "no-store" });
+    const swRes = await fetch(SW_SCRIPT_URL, { cache: "no-store" });
     if (!swRes.ok) return false;
 
     const swText = await swRes.text();
@@ -49,7 +48,14 @@ async function waitForReadyRegistration(): Promise<ServiceWorkerRegistration | n
 
 export default function DebugRegister() {
   useEffect(() => {
-    if (!SW_ENABLED) return;
+    if (!SW_ENABLED) {
+      void (async () => {
+        await unregisterAllServiceWorkers();
+        await clearAllCaches();
+        sessionStorage.removeItem(SW_CONTROLLED_RELOAD_KEY);
+      })();
+      return;
+    }
 
     if (!('serviceWorker' in navigator)) {
       console.warn('DebugRegister: serviceWorker not available in navigator');
@@ -70,13 +76,10 @@ export default function DebugRegister() {
           }
         }
 
-        const workbox = (window as Window & { workbox?: WorkboxLike }).workbox;
-        const reg = workbox
-          ? await workbox.register()
-          : await navigator.serviceWorker.register("/sw.js", {
-              scope: "/",
-              updateViaCache: "none",
-            });
+        const reg = await navigator.serviceWorker.register(SW_SCRIPT_URL, {
+          scope: "/",
+          updateViaCache: "none",
+        });
         await reg.update().catch(() => undefined);
         const readyReg = (await waitForReadyRegistration()) ?? reg;
 

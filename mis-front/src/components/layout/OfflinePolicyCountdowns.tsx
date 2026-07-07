@@ -8,6 +8,7 @@ import {
   offlinePolicyGet,
   type OfflinePolicy,
 } from "@/modules/offline-policy/offline-policy.repo";
+import { useLanguage } from "../../../app/context/LanguageContext";
 
 type CountdownState = {
   label: string;
@@ -95,14 +96,16 @@ function toneClasses(tone: CountdownState["tone"]): string {
 }
 
 function CountdownCard({ icon, state }: { icon: ReactNode; state: CountdownState }) {
+  const { tr } = useLanguage();
+
   return (
     <div className={`min-w-[180px] rounded-xl border px-3 py-2 ${toneClasses(state.tone)}`}>
       <div className="flex items-center gap-2">
         <span className="shrink-0 opacity-80">{icon}</span>
         <div className="min-w-0">
-          <div className="text-[10px] font-bold uppercase tracking-[0.18em] opacity-70">{state.label}</div>
-          <div className="mt-1 text-sm font-semibold tabular-nums">{state.value}</div>
-          <div className="mt-1 truncate text-[10px] opacity-70">{state.hint}</div>
+          <div className="text-[10px] font-bold uppercase tracking-[0.18em] opacity-70">{tr(state.label)}</div>
+          <div className="mt-1 text-sm font-semibold tabular-nums">{tr(state.value)}</div>
+          <div className="mt-1 truncate text-[10px] opacity-70">{tr(state.hint)}</div>
         </div>
       </div>
     </div>
@@ -110,6 +113,7 @@ function CountdownCard({ icon, state }: { icon: ReactNode; state: CountdownState
 }
 
 export default function OfflinePolicyCountdowns({ variant = "topbar" }: Props) {
+  const { tr } = useLanguage();
   const [policy, setPolicy] = useState<OfflinePolicy>(getCachedOfflinePolicy);
   const [now, setNow] = useState(() => Date.now());
 
@@ -169,9 +173,9 @@ export default function OfflinePolicyCountdowns({ variant = "topbar" }: Props) {
     return (
       <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-[#2a2a3e] dark:bg-[#0f111a]">
         <div className="flex flex-col gap-1">
-          <p className="text-sm font-semibold text-slate-900 dark:text-white">Offline Deadlines</p>
+          <p className="text-sm font-semibold text-slate-900 dark:text-white">{tr("Offline Deadlines")}</p>
           <p className="text-xs text-slate-500">
-            Live countdown for offline access expiry, unsynced purge, and current unsynced retention.
+            {tr("Live countdown for offline access expiry, unsynced purge, and current unsynced retention.")}
           </p>
         </div>
 
@@ -182,9 +186,9 @@ export default function OfflinePolicyCountdowns({ variant = "topbar" }: Props) {
             <div className="flex items-center gap-2">
               <ShieldAlert className="h-4 w-4 shrink-0 opacity-80" />
               <div className="min-w-0">
-                <div className="text-[10px] font-bold uppercase tracking-[0.18em] opacity-70">Unsynced Retention</div>
-                <div className="mt-1 text-sm font-semibold tabular-nums">{policy.unsynced_retention_days} days</div>
-                <div className="mt-1 text-[10px] opacity-70">Offline queue cleanup window</div>
+                <div className="text-[10px] font-bold uppercase tracking-[0.18em] opacity-70">{tr("Unsynced Retention")}</div>
+                <div className="mt-1 text-sm font-semibold tabular-nums">{policy.unsynced_retention_days} {tr("days")}</div>
+                <div className="mt-1 text-[10px] opacity-70">{tr("Offline queue cleanup window")}</div>
               </div>
             </div>
           </div>
@@ -200,8 +204,8 @@ export default function OfflinePolicyCountdowns({ variant = "topbar" }: Props) {
       <div className="hidden 2xl:flex items-center gap-2 rounded-xl border border-blue-200 bg-blue-50 px-3 py-2 text-blue-700 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-300">
         <ShieldAlert className="h-4 w-4 shrink-0" />
         <div>
-          <div className="text-[10px] font-bold uppercase tracking-[0.18em] opacity-70">Unsynced Retention</div>
-          <div className="mt-1 text-sm font-semibold tabular-nums">{policy.unsynced_retention_days} days</div>
+          <div className="text-[10px] font-bold uppercase tracking-[0.18em] opacity-70">{tr("Unsynced Retention")}</div>
+          <div className="mt-1 text-sm font-semibold tabular-nums">{policy.unsynced_retention_days} {tr("days")}</div>
         </div>
       </div>
     </div>

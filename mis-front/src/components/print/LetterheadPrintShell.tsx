@@ -1,6 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
+import { useLanguage } from "../../../app/context/LanguageContext";
 
 const LETTERHEAD_SRC = "/Letterhead01.jpg";
 
@@ -23,6 +24,8 @@ export default function LetterheadPrintShell({
   paperClassName,
   contentClassName,
 }: Props) {
+  const { isDari, t } = useLanguage();
+
   return (
     <>
       <style jsx global>{`
@@ -41,7 +44,7 @@ export default function LetterheadPrintShell({
         }
       `}</style>
 
-      <div className="min-h-screen bg-[#ece7df] p-6 print:bg-white print:p-0">
+      <div className="min-h-screen bg-[#ece7df] p-6 print:bg-white print:p-0" dir={isDari ? "rtl" : "ltr"}>
         <div className="mx-auto mb-4 flex max-w-[900px] items-center justify-between gap-3 print:hidden">
           <div>
             <div className="text-lg font-bold text-slate-900">{title}</div>
@@ -53,14 +56,14 @@ export default function LetterheadPrintShell({
               onClick={() => window.print()}
               className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
             >
-              Print
+              {t("print", "Print")}
             </button>
             <button
               type="button"
               onClick={() => window.close()}
               className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
             >
-              Close
+              {t("close", "Close")}
             </button>
           </div>
         </div>

@@ -1,6 +1,7 @@
-import { db, type InstallmentRow } from "@/db/localDB";
+import { db, type AccountRow, type AccountTransactionRow, type ApartmentSaleRow, type InstallmentRow } from "@/db/localDB";
 import { api } from "@/lib/api";
 import { emitAppEvent } from "@/lib/appEvents";
+import { convertUsdToCurrency, normalizeCurrency, roundMoney, type SupportedCurrency } from "@/lib/currency";
 import { notifyError, notifyInfo, notifySuccess } from "@/lib/notify";
 import { accountTransactionsPullToLocal, accountsPullToLocal } from "@/modules/accounts/accounts.repo";
 import { getOfflineModuleRetentionDays } from "@/modules/offline-policy/offline-policy.repo";
@@ -87,6 +88,99 @@ function toIsoDate(v: unknown): string {
   return d.toISOString().slice(0, 10);
 }
 
+async function getAccountById(accountId: number): Promise<AccountRow | undefined> {
+  if (accountId <= 0) return undefined;
+  return db.accounts.filter((row) => Number(row.id) === accountId).first();
+}
+
+async function getActiveUsdToAfnRate(): Promise<number | null> {
+  const rows = await db.exchange_rates
+    .filter((row) => {
+      const base = String(row.base_currency ?? "").trim().toUpperCase();
+      const quote = String(row.quote_currency ?? "").trim().toUpperCase();
+      return row.is_active && base === "USD" && quote === "AFN";
+    })
+    .toArray();
+  const [active] = rows.sort((left, right) => {
+    const leftDate = Number(left.effective_date ?? left.updated_at ?? 0);
+    const rightDate = Number(right.effective_date ?? right.updated_at ?? 0);
+    return rightDate - leftDate;
+  });
+  const rate = Number(active?.rate ?? 0);
+  return Number.isFinite(rate) && rate > 1 ? rate : null;
+}
+
+async function assertLocalPaymentPreviewReady(accountId: number): Promise<AccountRow> {
+  const account = await getAccountById(accountId);
+  if (!account) {
+    throw new Error("Selected payment account is not available offline. Sync accounts before recording offline payments.");
+  }
+  if (normalizeCurrency(account.currency) === "AFN" && !(await getActiveUsdToAfnRate())) {
+    throw new Error("No active USD to AFN exchange rate is cached. Sync exchange rates or create today's official rate first.");
+  }
+  return account;
+}
+
+async function createLocalPaymentPreview(input: {
+  installment: InstallmentRow;
+  accountId: number;
+  amountUsd: number;
+  paidDateTs: number;
+  paymentUuid: string;
+  paymentMethod?: string;
+  referenceNo?: string;
+  notes?: string;
+}): Promise<AccountTransactionRow> {
+  const account = await getAccountById(input.accountId);
+  if (!account) {
+    throw new Error("Selected payment account is not available offline. Sync accounts before recording offline payments.");
+  }
+
+  const accountCurrency = normalizeCurrency(account.currency) as SupportedCurrency;
+  const rate = accountCurrency === "AFN" ? await getActiveUsdToAfnRate() : 1;
+  const accountAmount = convertUsdToCurrency(input.amountUsd, accountCurrency, rate);
+  if (accountAmount === null) {
+    throw new Error("No active USD to AFN exchange rate is cached. Sync exchange rates or create today's official rate first.");
+  }
+
+  const now = Date.now();
+  const row: AccountTransactionRow = {
+    uuid: `local-ledger-${input.paymentUuid}`,
+    account_id: input.accountId,
+    account_uuid: account.uuid,
+    account_name: account.name,
+    account_currency: accountCurrency,
+    direction: "in",
+    amount: roundMoney(accountAmount),
+    currency_code: accountCurrency,
+    exchange_rate_snapshot: accountCurrency === "USD" ? 1 : rate,
+    amount_usd: roundMoney(input.amountUsd),
+    module: "sales",
+    reference_type: "installment_payment",
+    reference_uuid: input.paymentUuid,
+    description: `Offline installment payment for sale ${input.installment.sale_id || input.installment.sale_uuid || input.installment.apartment_sale_id} installment #${input.installment.installment_no}`,
+    payment_method: String(input.paymentMethod ?? "cash").trim() || "cash",
+    transaction_date: input.paidDateTs,
+    status: "posted",
+    reversal_of_id: null,
+    metadata: {
+      local_preview: true,
+      payment_uuid: input.paymentUuid,
+      installment_uuid: input.installment.uuid,
+      apartment_sale_uuid: input.installment.sale_uuid ?? null,
+      sale_id: input.installment.sale_id ?? null,
+      reference_no: input.referenceNo || null,
+      notes: input.notes || null,
+    },
+    created_at: now,
+    updated_at: now,
+  };
+
+  await db.account_transactions.put(row);
+  emitAppEvent("accounts:changed", { accountId: input.accountId, referenceUuid: input.paymentUuid });
+  return row;
+}
+
 function deriveStatus(row: InstallmentRow): string {
   if (row.paid_amount >= row.amount) return "paid";
   if (new Date(row.due_date).getTime() < new Date(new Date().toISOString().slice(0, 10)).getTime()) return "overdue";
@@ -122,6 +216,7 @@ function sanitizeInstallment(input: unknown): InstallmentRow {
     apartment_id: toPositiveInt(r.apartment_id),
     customer_id: toPositiveInt(r.customer_id),
     sale_status: String(r.sale_status ?? ""),
+    local_only: Boolean(r.local_only),
     updated_at: toTs(r.updated_at ?? r.server_updated_at),
     created_at: toTs(r.created_at ?? r.updated_at ?? r.server_updated_at),
   };
@@ -232,7 +327,9 @@ function parseInstallmentsPayload(payload: unknown): { list: Obj[]; hasMore: boo
 function toApiPayload(row: InstallmentRow): Obj {
   return {
     uuid: row.uuid,
-    apartment_sale_id: row.apartment_sale_id,
+    apartment_sale_id: row.apartment_sale_id > 0 ? row.apartment_sale_id : undefined,
+    sale_uuid: String(row.sale_uuid ?? "").trim() || undefined,
+    sale_id: String(row.sale_id ?? "").trim() || undefined,
     installment_no: row.installment_no,
     amount: row.amount,
     due_date: toIsoDate(row.due_date),
@@ -241,6 +338,27 @@ function toApiPayload(row: InstallmentRow): Obj {
     status: normalizeStatus(row.status),
     updated_at: row.updated_at,
   };
+}
+
+async function removeLocalPreviewInstallmentsForSales(saleUuids: string[], saleIds: number[] = []): Promise<void> {
+  const idsToDelete: string[] = [];
+  const uniqueSaleUuids = [...new Set(saleUuids.map((value) => value.trim()).filter(Boolean))];
+  const uniqueSaleIds = [...new Set(saleIds.filter((value) => value > 0))];
+
+  for (const saleUuid of uniqueSaleUuids) {
+    const rows = await db.installments.where("sale_uuid").equals(saleUuid).toArray();
+    idsToDelete.push(...rows.filter((row) => row.local_only).map((row) => row.uuid));
+  }
+
+  for (const saleId of uniqueSaleIds) {
+    const rows = await db.installments.where("apartment_sale_id").equals(saleId).toArray();
+    idsToDelete.push(...rows.filter((row) => row.local_only).map((row) => row.uuid));
+  }
+
+  const uniqueIds = [...new Set(idsToDelete.filter(Boolean))];
+  if (uniqueIds.length) {
+    await db.installments.bulkDelete(uniqueIds);
+  }
 }
 
 async function refreshSaleInstallmentsFromServer(apartmentSaleId: number): Promise<void> {
@@ -264,9 +382,17 @@ async function refreshSaleInstallmentsFromServer(apartmentSaleId: number): Promi
   const existing = await db.installments.where("apartment_sale_id").equals(apartmentSaleId).toArray();
   const incomingUuids = new Set(allRows.map((row) => row.uuid));
   const staleUuids = existing.filter((row) => !incomingUuids.has(row.uuid)).map((row) => row.uuid);
+  const incomingSaleUuids = [...new Set(allRows.map((row) => String(row.sale_uuid ?? "").trim()).filter(Boolean))];
 
+  await removeLocalPreviewInstallmentsForSales(incomingSaleUuids, [apartmentSaleId]);
   if (staleUuids.length) {
-    await db.installments.bulkDelete(staleUuids);
+    const staleWithoutFreshServerRows = staleUuids.filter((uuid) => {
+      const row = existing.find((item) => item.uuid === uuid);
+      return row?.local_only;
+    });
+    if (staleWithoutFreshServerRows.length) {
+      await db.installments.bulkDelete(staleWithoutFreshServerRows);
+    }
   }
   if (allRows.length) {
     await db.installments.bulkPut(allRows);
@@ -286,6 +412,70 @@ async function recalculateFinancialForInstallment(row: InstallmentRow): Promise<
       await apartmentSaleFinancialRecalculateForSaleUuid(sale.uuid, { queue: false });
     }
   }
+}
+
+async function resolveLocalSaleForInstallment(row: InstallmentRow): Promise<ApartmentSaleRow | undefined> {
+  const saleUuid = String(row.sale_uuid ?? "").trim();
+  if (saleUuid) {
+    const sale = await db.apartment_sales.get(saleUuid);
+    if (sale) return sale;
+  }
+
+  if (row.apartment_sale_id > 0) {
+    return db.apartment_sales.where("id").equals(row.apartment_sale_id).first();
+  }
+
+  return undefined;
+}
+
+async function syncLocalSaleAfterInstallmentPayment(row: InstallmentRow): Promise<void> {
+  const sale = await resolveLocalSaleForInstallment(row);
+  if (!sale) return;
+
+  await apartmentSaleFinancialRecalculateForSaleUuid(sale.uuid, { queue: false });
+
+  const byUuid = sale.uuid ? await db.installments.where("sale_uuid").equals(sale.uuid).toArray() : [];
+  const byId =
+    sale.id && sale.id > 0 ? await db.installments.where("apartment_sale_id").equals(sale.id).toArray() : [];
+  const merged = new Map<string, InstallmentRow>();
+  for (const item of [...byUuid, ...byId]) {
+    merged.set(item.uuid || `${item.apartment_sale_id}:${item.installment_no}`, item);
+  }
+  const rows = [...merged.values()].filter((item) => normalizeStatus(item.status) !== "cancelled");
+  if (!rows.length) return;
+
+  const allPaid = rows.every((item) => toAmount(item.paid_amount) + 0.0001 >= toAmount(item.amount));
+  const paidTotal = rows.reduce((sum, item) => sum + toAmount(item.paid_amount), 0);
+  const firstPaid = rows.some((item) => toAmount(item.paid_amount) > 0);
+
+  const financial = await apartmentSaleFinancialRecalculateForSaleUuid(sale.uuid, { queue: false });
+  const deedEligible =
+    allPaid &&
+    toAmount(financial?.customer_debt ?? 0) <= 0.0001 &&
+    toAmount(financial?.remaining_municipality ?? 0) <= 0.0001;
+  const status = String(sale.status ?? "").trim().toLowerCase();
+  const nextStatus =
+    allPaid && !["cancelled", "terminated", "defaulted"].includes(status) ? "completed" : sale.status;
+
+  const updatedSale: ApartmentSaleRow = {
+    ...sale,
+    status: nextStatus,
+    installments_count: rows.length,
+    installments_paid_total: Number(paidTotal.toFixed(2)),
+    has_paid_installments: paidTotal > 0,
+    has_first_installment_paid: firstPaid,
+    can_handover_key: firstPaid,
+    deed_status: sale.deed_status === "issued" ? "issued" : deedEligible ? "eligible" : sale.deed_status,
+    updated_at: Date.now(),
+  };
+  await db.apartment_sales.put(updatedSale);
+  await db.installments.bulkPut(
+    rows.map((item) => ({
+      ...item,
+      sale_status: updatedSale.status,
+      updated_at: item.uuid === row.uuid ? row.updated_at : item.updated_at,
+    }))
+  );
 }
 
 function getLs(key: string): string | null {
@@ -419,6 +609,10 @@ export async function installmentsPullToLocal(): Promise<{ pulled: number }> {
       .filter((row) => row.uuid);
 
     if (rows.length) {
+      await removeLocalPreviewInstallmentsForSales(
+        rows.map((row) => String(row.sale_uuid ?? "").trim()).filter(Boolean),
+        rows.map((row) => row.apartment_sale_id).filter((id) => id > 0)
+      );
       await db.installments.bulkPut(rows);
       pulled += rows.length;
       for (const row of rows) {
@@ -462,13 +656,14 @@ export async function installmentsPullToLocal(): Promise<{ pulled: number }> {
 export async function installmentPay(uuid: string, input: InstallmentPayInput): Promise<InstallmentRow> {
   const existing = await db.installments.get(uuid);
   if (!existing) throw new Error("Installment not found locally.");
-  if (existing.apartment_sale_id <= 0) {
+  const linkedSale = await resolveLocalSaleForInstallment(existing);
+  if (existing.apartment_sale_id <= 0 && !linkedSale?.uuid) {
     throw new Error("Installment is not linked to a synced sale yet.");
   }
   if (normalizeStatus(existing.status) === "cancelled") {
     throw new Error("Cancelled installment cannot be paid.");
   }
-  const saleStatus = normalizeSaleStatus(existing.sale_status);
+  const saleStatus = normalizeSaleStatus(existing.sale_status || linkedSale?.status);
   if (saleStatus === "pending") {
     throw new Error("Admin approval is required before installment payment can continue.");
   }
@@ -487,6 +682,10 @@ export async function installmentPay(uuid: string, input: InstallmentPayInput): 
   const paid = Math.min(requested, remaining);
   const nextPaid = Number((existing.paid_amount + paid).toFixed(2));
   const paidDateTs = input.paid_date ? toTs(input.paid_date) : Date.now();
+  const paymentUuid = crypto.randomUUID();
+  const paymentMethod = String(input.payment_method ?? "cash").trim() || "cash";
+  const referenceNo = String(input.reference_no ?? "").trim();
+  const notes = String(input.notes ?? "").trim();
 
   const updated: InstallmentRow = {
     ...existing,
@@ -497,23 +696,37 @@ export async function installmentPay(uuid: string, input: InstallmentPayInput): 
   };
   updated.status = deriveStatus(updated);
   const online = isOnline();
+  const offlineAccount = online ? undefined : await assertLocalPaymentPreviewReady(accountId);
 
   await db.installments.put(updated);
   await recalculateFinancialForInstallment(updated);
+  await syncLocalSaleAfterInstallmentPayment(updated);
 
   if (!online) {
+    await createLocalPaymentPreview({
+      installment: updated,
+      accountId,
+      amountUsd: paid,
+      paidDateTs,
+      paymentUuid,
+      paymentMethod,
+      referenceNo,
+      notes,
+    });
     await enqueueSync({
       entity: "installments",
       uuid,
-      localKey: uuid,
+      localKey: `${uuid}:payment:${paymentUuid}`,
       action: "update",
       payload: {
         ...toApiPayload(updated),
+        payment_uuid: paymentUuid,
         payment_amount: paid,
         account_id: accountId,
-        payment_method: String(input.payment_method ?? "cash").trim() || "cash",
-        reference_no: String(input.reference_no ?? "").trim() || null,
-        notes: String(input.notes ?? "").trim() || null,
+        account_uuid: offlineAccount?.uuid ?? null,
+        payment_method: paymentMethod,
+        reference_no: referenceNo || null,
+        notes: notes || null,
       },
       rollbackSnapshot: existing,
     });
@@ -527,15 +740,16 @@ export async function installmentPay(uuid: string, input: InstallmentPayInput): 
       amount: paid,
       paid_date: toIsoDate(paidDateTs),
       account_id: accountId,
-      payment_method: String(input.payment_method ?? "cash").trim() || "cash",
-      reference_no: String(input.reference_no ?? "").trim() || undefined,
-      notes: String(input.notes ?? "").trim() || undefined,
+      payment_method: paymentMethod,
+      reference_no: referenceNo || undefined,
+      notes: notes || undefined,
     });
     const parsed = sanitizeInstallment(asObj(res.data).data ?? updated);
     const saved = !parsed.uuid ? updated : parsed;
     await db.installments.put(saved);
     await Promise.all([
       recalculateFinancialForInstallment(saved),
+      syncLocalSaleAfterInstallmentPayment(saved),
       accountsPullToLocal(),
       accountTransactionsPullToLocal(),
     ]);
@@ -546,6 +760,7 @@ export async function installmentPay(uuid: string, input: InstallmentPayInput): 
     if (isValidationError(getApiStatus(error))) {
       await db.installments.put(existing);
       await recalculateFinancialForInstallment(existing);
+      await syncLocalSaleAfterInstallmentPayment(existing);
       emitInstallmentsChanged({ saleUuid: existing.sale_uuid, installmentUuid: existing.uuid });
       await removeLatestQueueItem(uuid, "update");
       const message = getApiErrorMessage(error);
@@ -553,18 +768,39 @@ export async function installmentPay(uuid: string, input: InstallmentPayInput): 
       throw new Error(message);
     }
 
+    const account = await getAccountById(accountId);
+    try {
+      await createLocalPaymentPreview({
+        installment: updated,
+        accountId,
+        amountUsd: paid,
+        paidDateTs,
+        paymentUuid,
+        paymentMethod,
+        referenceNo,
+        notes,
+      });
+    } catch (previewError: unknown) {
+      notifyInfo(
+        previewError instanceof Error
+          ? previewError.message
+          : "Payment was queued, but the local account preview could not be updated."
+      );
+    }
     await enqueueSync({
       entity: "installments",
       uuid,
-      localKey: uuid,
+      localKey: `${uuid}:payment:${paymentUuid}`,
       action: "update",
       payload: {
         ...toApiPayload(updated),
+        payment_uuid: paymentUuid,
         payment_amount: paid,
         account_id: accountId,
-        payment_method: String(input.payment_method ?? "cash").trim() || "cash",
-        reference_no: String(input.reference_no ?? "").trim() || null,
-        notes: String(input.notes ?? "").trim() || null,
+        account_uuid: account?.uuid ?? null,
+        payment_method: paymentMethod,
+        reference_no: referenceNo || null,
+        notes: notes || null,
       },
       rollbackSnapshot: existing,
     });

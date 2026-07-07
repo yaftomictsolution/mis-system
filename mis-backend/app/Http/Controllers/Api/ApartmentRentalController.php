@@ -489,7 +489,7 @@ class ApartmentRentalController extends Controller
     public function generateBill(Request $request, string $uuid): JsonResponse
     {
         $actor = $request->user();
-        if (!$actor || !$actor->can('sales.create')) {
+        if (!$actor || !$actor->can('rental_payments.process')) {
             return response()->json([
                 'message' => 'You do not have permission to generate customer bills.',
             ], 403);
@@ -573,7 +573,7 @@ class ApartmentRentalController extends Controller
     public function approvePayment(Request $request, string $uuid): JsonResponse
     {
         $actor = $request->user();
-        if (!$actor || !$actor->can('installments.pay')) {
+        if (!$actor || !$actor->can('rental_payments.approve')) {
             return response()->json([
                 'message' => 'Only finance users can approve rental payments.',
             ], 403);
@@ -995,5 +995,4 @@ class ApartmentRentalController extends Controller
         ];
     }
 }
-
 

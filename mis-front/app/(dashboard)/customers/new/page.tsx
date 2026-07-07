@@ -13,6 +13,7 @@ export default function NewCustomerPage() {
 
       <CustomerForm
         submitLabel="Create"
+        showPhotoFields={false}
         onSubmit={async (values) => {
           const row = await customerCreate({
             name: values.first_name,
@@ -23,6 +24,7 @@ export default function NewCustomerPage() {
             phone: values.phone_primary,
             phone1: values.phone_secondary,
             email: values.email,
+            status: values.status,
             address: values.address,
             current_area: values.current_area,
             current_district: values.current_district,

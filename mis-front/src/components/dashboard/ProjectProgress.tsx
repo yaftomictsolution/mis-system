@@ -4,6 +4,8 @@ import { motion } from 'framer-motion'
 import { MapPin } from 'lucide-react'
 import Link from 'next/link'
 import type { DashboardProgressItem } from './useDashboardData'
+import { useLanguage } from '../../../app/context/LanguageContext'
+import { translateUiText } from '@/lib/uiTranslations'
 
 const getProgressColor = (progress: number) => {
   if (progress < 25) return 'bg-slate-500'
@@ -23,6 +25,8 @@ export function ProjectProgress({
   items,
   viewAllHref = '/rentals',
 }: ProjectProgressProps) {
+  const { isDari } = useLanguage()
+
   return (
     <motion.div
       initial={{ opacity: 0, y: 20 }}
@@ -31,9 +35,9 @@ export function ProjectProgress({
       className="bg-white dark:bg-[#12121a] rounded-xl shadow-sm dark:shadow-lg border border-slate-200 dark:border-[#2a2a3e] p-6"
     >
       <div className="flex justify-between items-center mb-4">
-        <h3 className="text-lg font-semibold text-slate-900 dark:text-white">{title}</h3>
+        <h3 className="text-lg font-semibold text-slate-900 dark:text-white">{translateUiText(title, isDari)}</h3>
         <Link href={viewAllHref} className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline">
-          View All
+          {translateUiText('View All', isDari)}
         </Link>
       </div>
       <div className="space-y-6">
@@ -46,11 +50,11 @@ export function ProjectProgress({
                     href={item.href}
                     className="text-sm font-medium text-slate-700 dark:text-slate-200 hover:text-blue-600 dark:hover:text-blue-400 transition-colors"
                   >
-                    {item.name}
+                    {translateUiText(item.name, isDari)}
                   </Link>
                   <div className="flex items-center text-xs text-slate-500 mt-0.5">
                     <MapPin size={12} className="mr-1" />
-                    {item.location}
+                    {translateUiText(item.location, isDari)}
                   </div>
                 </div>
                 <span className="text-sm font-bold text-slate-600 dark:text-slate-300 font-mono">{item.progress}%</span>
@@ -61,12 +65,12 @@ export function ProjectProgress({
                   style={{ width: `${item.progress}%` }}
                 />
               </div>
-              <div className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">{item.status}</div>
+              <div className="mt-1.5 text-xs text-slate-500 dark:text-slate-400">{translateUiText(item.status, isDari)}</div>
             </div>
           ))
         ) : (
           <div className="rounded-lg border border-dashed border-slate-200 px-4 py-10 text-center text-sm text-slate-500 dark:border-[#2a2a3e] dark:text-slate-400">
-            No portfolio data available yet.
+            {translateUiText('No portfolio data available yet.', isDari)}
           </div>
         )}
       </div>

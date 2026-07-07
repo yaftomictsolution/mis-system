@@ -30,6 +30,7 @@ import {
   warehouseMaterialStocksListLocal,
   warehouseMaterialStocksPullToLocal,
 } from "@/modules/material-stocks/material-stocks.repo";
+import { useLanguage } from "../../context/LanguageContext";
 
 type WarehouseStockSyncEntity =
   | "materials"
@@ -89,22 +90,28 @@ function qty(value: number): string {
   return new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(Number(value || 0));
 }
 
-function stockBadge(onHand: number, available: number, minStockLevel: number) {
+function stockBadge(
+  onHand: number,
+  available: number,
+  minStockLevel: number,
+  tr: (text: string) => string
+) {
   if (onHand <= 0) {
-    return <Badge color="slate">empty</Badge>;
+    return <Badge color="slate">{tr("empty")}</Badge>;
   }
   if (minStockLevel > 0 && available <= minStockLevel) {
-    return <Badge color="amber">low stock</Badge>;
+    return <Badge color="amber">{tr("low stock")}</Badge>;
   }
-  return <Badge color="emerald">in warehouse</Badge>;
+  return <Badge color="emerald">{tr("in warehouse")}</Badge>;
 }
 
-function projectStockBadge(onSite: number) {
-  if (onSite <= 0) return <Badge color="slate">cleared</Badge>;
-  return <Badge color="blue">on site</Badge>;
+function projectStockBadge(onSite: number, tr: (text: string) => string) {
+  if (onSite <= 0) return <Badge color="slate">{tr("cleared")}</Badge>;
+  return <Badge color="blue">{tr("on site")}</Badge>;
 }
 
 export default function WarehouseStockPage() {
+  const { tr } = useLanguage();
   const [loading, setLoading] = useState(true);
   const [assigning, setAssigning] = useState(false);
   const [materials, setMaterials] = useState<MaterialRow[]>([]);
@@ -159,13 +166,13 @@ export default function WarehouseStockPage() {
 
         await loadLocal();
         if (pullFailed && materials.length === 0 && assets.length === 0 && warehouseStocks.length === 0 && projectStocks.length === 0) {
-          notifyError("Unable to refresh warehouse stock from server. Using local data only.");
+          notifyError(tr("Unable to refresh warehouse stock from server. Using local data only."));
         }
       } finally {
         if (showLoader) setLoading(false);
       }
     },
-    [assets.length, loadLocal, materials.length, projectStocks.length, warehouseStocks.length]
+    [assets.length, loadLocal, materials.length, projectStocks.length, warehouseStocks.length, tr]
   );
 
   useEffect(() => {
@@ -198,7 +205,7 @@ export default function WarehouseStockPage() {
       const key = `${asset.current_warehouse_id}:${asset.asset_code}`;
       const current = grouped.get(key) ?? {
         key,
-        warehouse_name: asset.current_warehouse_name || "Unknown warehouse",
+        warehouse_name: asset.current_warehouse_name || tr("Unknown warehouse"),
         asset_name: `${asset.asset_name}${asset.asset_code ? ` (${asset.asset_code})` : ""}`,
         asset_type: asset.asset_type,
         available: 0,
@@ -222,7 +229,7 @@ export default function WarehouseStockPage() {
     }
 
     return Array.from(grouped.values()).sort((left, right) => right.total - left.total);
-  }, [assets]);
+  }, [assets, tr]);
 
   const allocatedAssets = useMemo<AllocatedAssetRow[]>(
     () =>
@@ -268,64 +275,64 @@ export default function WarehouseStockPage() {
 
   const materialColumns = useMemo<Column<WarehouseMaterialStockRow>[]>(
     () => [
-      { key: "warehouse_name", label: "Warehouse", render: (item) => <span className="font-semibold">{item.warehouse_name || "-"}</span> },
-      { key: "material_name", label: "Material", render: (item) => item.material_name || "-" },
-      { key: "material_unit", label: "Unit", render: (item) => item.material_unit || "-" },
-      { key: "qty_on_hand", label: "On Hand", render: (item) => qty(item.qty_on_hand) },
-      { key: "qty_reserved", label: "Reserved", render: (item) => qty(item.qty_reserved) },
-      { key: "qty_available", label: "Available", render: (item) => qty(item.qty_available) },
-      { key: "min_stock_level", label: "Min Level", render: (item) => qty(item.min_stock_level) },
-      { key: "status", label: "Status", render: (item) => stockBadge(item.qty_on_hand, item.qty_available, item.min_stock_level) },
+      { key: "warehouse_name", label: tr("Warehouse"), render: (item) => <span className="font-semibold">{item.warehouse_name || "-"}</span> },
+      { key: "material_name", label: tr("Material"), render: (item) => item.material_name || "-" },
+      { key: "material_unit", label: tr("Unit"), render: (item) => item.material_unit || "-" },
+      { key: "qty_on_hand", label: tr("On Hand"), render: (item) => qty(item.qty_on_hand) },
+      { key: "qty_reserved", label: tr("Reserved"), render: (item) => qty(item.qty_reserved) },
+      { key: "qty_available", label: tr("Available"), render: (item) => qty(item.qty_available) },
+      { key: "min_stock_level", label: tr("Min Level"), render: (item) => qty(item.min_stock_level) },
+      { key: "status", label: tr("Status"), render: (item) => stockBadge(item.qty_on_hand, item.qty_available, item.min_stock_level, tr) },
     ],
-    []
+    [tr]
   );
 
   const projectMaterialColumns = useMemo<Column<ProjectMaterialStockRow>[]>(
     () => [
-      { key: "project_name", label: "Project", render: (item) => <span className="font-semibold">{item.project_name || "-"}</span> },
-      { key: "material_name", label: "Material", render: (item) => item.material_name || "-" },
-      { key: "material_unit", label: "Unit", render: (item) => item.material_unit || "-" },
-      { key: "qty_issued", label: "Issued", render: (item) => qty(item.qty_issued) },
-      { key: "qty_returned", label: "Returned", render: (item) => qty(item.qty_returned) },
-      { key: "qty_on_site", label: "On Site", render: (item) => qty(item.qty_on_site) },
-      { key: "status", label: "Status", render: (item) => projectStockBadge(item.qty_on_site) },
+      { key: "project_name", label: tr("Project"), render: (item) => <span className="font-semibold">{item.project_name || "-"}</span> },
+      { key: "material_name", label: tr("Material"), render: (item) => item.material_name || "-" },
+      { key: "material_unit", label: tr("Unit"), render: (item) => item.material_unit || "-" },
+      { key: "qty_issued", label: tr("Issued"), render: (item) => qty(item.qty_issued) },
+      { key: "qty_returned", label: tr("Returned"), render: (item) => qty(item.qty_returned) },
+      { key: "qty_on_site", label: tr("On Site"), render: (item) => qty(item.qty_on_site) },
+      { key: "status", label: tr("Status"), render: (item) => projectStockBadge(item.qty_on_site, tr) },
     ],
-    []
+    [tr]
   );
 
   const assetColumns = useMemo<Column<AssetWarehouseRow>[]>(
     () => [
-      { key: "warehouse_name", label: "Warehouse", render: (item) => <span className="font-semibold">{item.warehouse_name}</span> },
-      { key: "asset_name", label: "Asset", render: (item) => item.asset_name },
-      { key: "asset_type", label: "Type", render: (item) => item.asset_type },
-      { key: "available", label: "Available", render: (item) => String(item.available) },
-      { key: "maintenance", label: "Maintenance", render: (item) => String(item.maintenance) },
-      { key: "damaged", label: "Damaged", render: (item) => String(item.damaged) },
-      { key: "retired", label: "Retired", render: (item) => String(item.retired) },
-      { key: "total", label: "Total Stored", render: (item) => String(item.total) },
+      { key: "warehouse_name", label: tr("Warehouse"), render: (item) => <span className="font-semibold">{item.warehouse_name}</span> },
+      { key: "asset_name", label: tr("Asset"), render: (item) => item.asset_name },
+      { key: "asset_type", label: tr("Type"), render: (item) => item.asset_type },
+      { key: "available", label: tr("Available"), render: (item) => String(item.available) },
+      { key: "maintenance", label: tr("Maintenance"), render: (item) => String(item.maintenance) },
+      { key: "damaged", label: tr("Damaged"), render: (item) => String(item.damaged) },
+      { key: "retired", label: tr("Retired"), render: (item) => String(item.retired) },
+      { key: "total", label: tr("Total Stored"), render: (item) => String(item.total) },
     ],
-    []
+    [tr]
   );
 
   const allocatedColumns = useMemo<Column<AllocatedAssetRow>[]>(
     () => [
-      { key: "asset_code", label: "Code", render: (item) => <span className="font-semibold">{item.asset_code}</span> },
-      { key: "asset_name", label: "Asset", render: (item) => item.asset_name },
-      { key: "asset_type", label: "Type", render: (item) => item.asset_type },
-      { key: "warehouse_name", label: "Warehouse", render: (item) => item.warehouse_name },
-      { key: "allocated_quantity", label: "Allocated Qty", render: (item) => qty(item.allocated_quantity) },
+      { key: "asset_code", label: tr("Code"), render: (item) => <span className="font-semibold">{item.asset_code}</span> },
+      { key: "asset_name", label: tr("Asset"), render: (item) => item.asset_name },
+      { key: "asset_type", label: tr("Type"), render: (item) => item.asset_type },
+      { key: "warehouse_name", label: tr("Warehouse"), render: (item) => item.warehouse_name },
+      { key: "allocated_quantity", label: tr("Allocated Qty"), render: (item) => qty(item.allocated_quantity) },
     ],
-    []
+    [tr]
   );
 
   const legacyColumns = useMemo<Column<LegacyMaterialRow>[]>(
     () => [
-      { key: "material_name", label: "Material", render: (item) => <span className="font-semibold">{item.material_name}</span> },
-      { key: "unit", label: "Unit", render: (item) => item.unit || "-" },
-      { key: "legacy_quantity", label: "Legacy Quantity", render: (item) => qty(item.legacy_quantity) },
+      { key: "material_name", label: tr("Material"), render: (item) => <span className="font-semibold">{item.material_name}</span> },
+      { key: "unit", label: tr("Unit"), render: (item) => item.unit || "-" },
+      { key: "legacy_quantity", label: tr("Legacy Quantity"), render: (item) => qty(item.legacy_quantity) },
       {
         key: "action",
-        label: "Action",
+        label: tr("Action"),
         render: (item) => (
           <button
             type="button"
@@ -341,12 +348,12 @@ export default function WarehouseStockPage() {
             }}
             className="rounded-lg border border-blue-300 px-3 py-1.5 text-xs font-medium text-blue-700 transition-colors hover:bg-blue-50 dark:border-blue-500/40 dark:text-blue-300 dark:hover:bg-blue-500/10"
           >
-            Assign To Warehouse
+            {tr("Assign To Warehouse")}
           </button>
         ),
       },
     ],
-    []
+    [tr]
   );
 
   const submitAssignLegacyStock = useCallback(async () => {
@@ -363,17 +370,17 @@ export default function WarehouseStockPage() {
         entitiesToPull: ["materials", "warehouse_material_stocks", "project_material_stocks"],
       });
     } catch (error: unknown) {
-      setAssignError(error instanceof Error ? error.message : "Unable to assign legacy stock.");
+      setAssignError(error instanceof Error ? tr(error.message) : tr("Unable to assign legacy stock."));
     } finally {
       setAssigning(false);
     }
-  }, [assignNote, assignTarget, assignWarehouseId, assigning, refresh]);
+  }, [assignNote, assignTarget, assignWarehouseId, assigning, refresh, tr]);
 
   return (
     <RequirePermission permission={["warehouse_stock.view", "inventory.request"]}>
       <div className="mx-auto max-w-[1600px] p-6 lg:p-8">
         <PageHeader
-          title="Warehouse Stock"
+          title={tr("Warehouse Stock")}
           subtitle=""
         >
           <button
@@ -383,7 +390,7 @@ export default function WarehouseStockPage() {
             }}
             className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
           >
-            Sync Warehouse Stock
+            {tr("Sync Warehouse Stock")}
           </button>
         </PageHeader>
 
@@ -396,7 +403,7 @@ export default function WarehouseStockPage() {
             { label: "Allocated / Out of Warehouse", value: summary.allocatedAssets },
           ].map((card) => (
             <div key={card.label} className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
-              <div className="text-sm font-medium text-slate-500">{card.label}</div>
+              <div className="text-sm font-medium text-slate-500">{tr(card.label)}</div>
               <div className="mt-2 text-3xl font-semibold text-slate-900 dark:text-white">{card.value}</div>
             </div>
           ))}
@@ -405,9 +412,9 @@ export default function WarehouseStockPage() {
         {legacyMaterialRows.length > 0 ? (
           <div className="mt-6 rounded-xl border border-amber-200 bg-amber-50/80 p-4 shadow-sm dark:border-amber-500/20 dark:bg-amber-500/10">
             <div className="mb-3">
-              <h3 className="text-base font-semibold text-slate-900 dark:text-white">Legacy Material Stock Waiting For Warehouse Assignment</h3>
+              <h3 className="text-base font-semibold text-slate-900 dark:text-white">{tr("Legacy Material Stock Waiting For Warehouse Assignment")}</h3>
               <p className="text-sm text-slate-600 dark:text-slate-300">
-                These quantities came from the old flat stock model. Assign each material to the warehouse where it is actually stored to bring the warehouse stock workflow fully in line with company assets.
+                {tr("These quantities came from the old flat stock model. Assign each material to the warehouse where it is actually stored to bring the warehouse stock workflow fully in line with company assets.")}
               </p>
             </div>
             <DataTable
@@ -424,7 +431,7 @@ export default function WarehouseStockPage() {
         <div className="mt-6 grid gap-6 xl:grid-cols-2">
           <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
             <div className="mb-3">
-              <h3 className="text-base font-semibold text-slate-900 dark:text-white">Consumable Materials By Warehouse</h3>
+              <h3 className="text-base font-semibold text-slate-900 dark:text-white">{tr("Consumable Materials By Warehouse")}</h3>
               {/* <p className="text-sm text-slate-500">
                 Warehouse-managed material stock with on-hand, reserved, and available quantities. This now mirrors the clarity of company asset storage.
               </p> */}
@@ -441,7 +448,7 @@ export default function WarehouseStockPage() {
 
           <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
             <div className="mb-3">
-              <h3 className="text-base font-semibold text-slate-900 dark:text-white">Reusable Company Assets In Warehouses</h3>
+              <h3 className="text-base font-semibold text-slate-900 dark:text-white">{tr("Reusable Company Assets In Warehouses")}</h3>
               {/* <p className="text-sm text-slate-500">Reusable company asset stock by warehouse. Available, maintenance, damaged, and retired quantities are all tracked on the same stock line.</p> */}
             </div>
             <DataTable
@@ -458,8 +465,8 @@ export default function WarehouseStockPage() {
         <div className="mt-6 grid gap-6 xl:grid-cols-2">
           <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
             <div className="mb-3">
-              <h3 className="text-base font-semibold text-slate-900 dark:text-white">Materials Currently On Project Sites</h3>
-              <p className="text-sm text-slate-500">These rows track quantities that have already left the warehouse and are now assigned to projects.</p>
+              <h3 className="text-base font-semibold text-slate-900 dark:text-white">{tr("Materials Currently On Project Sites")}</h3>
+              <p className="text-sm text-slate-500">{tr("These rows track quantities that have already left the warehouse and are now assigned to projects.")}</p>
             </div>
             <DataTable
               columns={projectMaterialColumns}
@@ -473,8 +480,8 @@ export default function WarehouseStockPage() {
 
           <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a]">
             <div className="mb-3">
-              <h3 className="text-base font-semibold text-slate-900 dark:text-white">Allocated Company Asset Quantities</h3>
-              <p className="text-sm text-slate-500">These quantities are currently allocated out of available warehouse stock through the asset request workflow.</p>
+              <h3 className="text-base font-semibold text-slate-900 dark:text-white">{tr("Allocated Company Asset Quantities")}</h3>
+              <p className="text-sm text-slate-500">{tr("These quantities are currently allocated out of available warehouse stock through the asset request workflow.")}</p>
             </div>
             <DataTable
               columns={allocatedColumns}
@@ -496,31 +503,31 @@ export default function WarehouseStockPage() {
           setAssignNote("");
           setAssignError(null);
         }}
-        title="Assign Legacy Stock To Warehouse"
+        title={tr("Assign Legacy Stock To Warehouse")}
         size="md"
       >
         <div className="space-y-4">
           <div className="rounded-lg border border-slate-200 bg-slate-50 p-4 text-sm dark:border-slate-700 dark:bg-slate-900/60">
             <div className="font-semibold text-slate-900 dark:text-white">{assignTarget?.material_name}</div>
-            <div className="mt-1 text-slate-500">Legacy quantity: {qty(assignTarget?.legacy_quantity ?? 0)}</div>
+            <div className="mt-1 text-slate-500">{tr("Legacy quantity")}: {qty(assignTarget?.legacy_quantity ?? 0)}</div>
           </div>
 
           <FormField
-            label="Warehouse"
+            label={tr("Warehouse")}
             type="select"
             value={assignWarehouseId}
             onChange={(value) => setAssignWarehouseId(String(value))}
             options={warehouses.map((warehouse) => ({ value: String(warehouse.id ?? ""), label: warehouse.name }))}
-            placeholder="Select warehouse"
+            placeholder={tr("Select warehouse")}
             required
           />
           <FormField
-            label="Note"
+            label={tr("Note")}
             type="textarea"
             value={assignNote}
             onChange={(value) => setAssignNote(String(value))}
             rows={3}
-            placeholder="Optional note for the opening balance movement"
+            placeholder={tr("Optional note for the opening balance movement")}
           />
           {assignError ? <p className="text-sm text-red-600">{assignError}</p> : null}
           <div className="flex justify-end gap-3">
@@ -534,7 +541,7 @@ export default function WarehouseStockPage() {
               }}
               className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-slate-600 dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
             >
-              Cancel
+              {tr("Cancel")}
             </button>
             <button
               type="button"
@@ -544,7 +551,7 @@ export default function WarehouseStockPage() {
               }}
               className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {assigning ? "Assigning..." : "Assign Stock"}
+              {assigning ? tr("Assigning...") : tr("Assign Stock")}
             </button>
           </div>
         </div>

@@ -11,9 +11,9 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 
 class CrmMessageController extends Controller
-{
+{  
 
-    
+  
     public function index(Request $request): JsonResponse
     {
         $validated = $request->validate([
@@ -75,6 +75,7 @@ class CrmMessageController extends Controller
 
     public function store(Request $request, CrmMessageSender $sender): JsonResponse
     {
+
         $validated = $request->validate([
             'customer_id' => ['required', 'integer', 'min:1', 'exists:customers,id'],
             'channel' => ['required', 'in:email,sms'],
@@ -117,7 +118,6 @@ class CrmMessageController extends Controller
         $row->sent_at = $result['ok'] ? now() : null;
         $row->error_message = $result['ok'] ? null : ($result['error'] ?? 'Failed to send');
         $row->save();
-
         return response()->json([
             'message' => $result['ok'] ? 'CRM message retried successfully.' : ($result['error'] ?: 'CRM retry failed.'),
             'data' => $this->payload($row->fresh(['customer', 'installment'])),
@@ -165,4 +165,3 @@ class CrmMessageController extends Controller
         ];
     }
 }
-

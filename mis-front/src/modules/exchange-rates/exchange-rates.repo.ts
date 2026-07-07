@@ -184,8 +184,8 @@ function matchesSearch(row: ExchangeRateRow, query: string): boolean {
 }
 
 function validateInput(input: ExchangeRateInput): void {
-  if (!Number.isFinite(input.rate) || input.rate <= 0) {
-    throw new Error("Exchange rate must be greater than 0.");
+  if (!Number.isFinite(input.rate) || input.rate <= 1) {
+    throw new Error("Exchange rate must be AFN per 1 USD, for example 70.50. Do not enter the inverse rate like 0.016.");
   }
 }
 

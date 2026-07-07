@@ -18,6 +18,7 @@ export type EmployeeFormData = {
   phone: number;
   status: string;
   hire_date: string;
+  attachment_files: File[];
 };
 
 export const createEmptyEmployeeForm = (): EmployeeFormData => ({
@@ -36,4 +37,5 @@ export const createEmptyEmployeeForm = (): EmployeeFormData => ({
   phone: 0,
   status: "active",
   hire_date: today(),
+  attachment_files: [],
 });

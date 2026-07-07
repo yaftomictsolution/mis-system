@@ -17,6 +17,8 @@ import {
   ArrowLeftRight,
   ShoppingCart,
   BarChart3,
+  Wallet,
+  BriefcaseBusiness,
 } from 'lucide-react'
 import { REPORT_DEFINITIONS } from "@/config/report-nav";
 
@@ -26,9 +28,9 @@ export const NAV_ITEMS = [
   {
     title: 'User & Roles',
     items: [
-      // { icon: Building2, label: 'Apartm ents',permission: "apartments.view", path: '/apartments' },
-      { icon: User, label: 'Users', path: '/users', role: 'Admin' },
-      { icon: ShieldCheck, label: 'User Roles', path: '/user-roles', role: 'Admin' },
+      // { icon: Building2, label: 'Apartments',permission: "apartments.view", path: '/apartments' },
+      { icon: User, label: 'Users', path: '/users', permission: ["users.view", "users.create", "users.update"] },
+      { icon: ShieldCheck, label: 'User Roles', path: '/user-roles', permission: ["roles.view", "roles.create", "roles.update"] },
     ],
   },
   {
@@ -43,6 +45,7 @@ export const NAV_ITEMS = [
     title: 'Finance',
     items: [
       { icon: BadgeDollarSign, label: 'Accounts', permission: "accounts.view", path: '/accounts' },
+      { icon: Wallet, label: 'Expenses', permission: "accounts.view", path: '/expenses' },
       { icon: ArrowLeftRight, label: 'Exchange Rates', permission: "exchange_rates.view", path: '/exchange-rates' },
     ],
   },
@@ -61,6 +64,7 @@ export const NAV_ITEMS = [
     title: 'INVENTORY & ASSETS',
     items: [
       { icon: FolderKanban, label: 'Projects', permission: ["projects.view", "inventory.request"], path: '/projects' },
+      { icon: BriefcaseBusiness, label: 'Project Contracts', permission: ["projects.view", "accounts.view"], path: '/project-contracts' },
       { icon: Boxes, label: 'Master Data', permission: ["inventory_master.view", "inventory.request"], path: '/inventories' },
       { icon: Boxes, label: 'Warehouse Stock', permission: ["warehouse_stock.view", "inventory.request"], path: '/warehouse-stock' },
       { icon: ClipboardList, label: 'Material Requests', permission: ["material_requests.view", "inventory.request"], path: '/inventory-requests' },
@@ -73,11 +77,11 @@ export const NAV_ITEMS = [
   {
     title: 'Rental Apartment',
     items: [
-      { icon: KeyRound, label: 'Rentals', permission: "apartments.view", path: '/rentals' },
+      { icon: KeyRound, label: 'Rentals', permission: ["rentals.view", "apartments.view"], path: '/rentals' },
       {
         icon: BadgeDollarSign,
         label: 'Rental Payments',
-        permission: ["installments.pay", "sales.approve", "accounts.view", "apartments.view"],
+        permission: ["rental_payments.view", "rental_payments.process", "installments.pay", "sales.approve", "accounts.view", "apartments.view"],
         role: ["Admin", "Accountant", "Finance", "FinanceManager", "Finance Manager"],
         path: '/rental-payments'
       },

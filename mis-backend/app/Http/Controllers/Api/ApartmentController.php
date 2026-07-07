@@ -7,6 +7,9 @@ use App\Http\Requests\StoreApartmentRequest;
 use App\Models\Apartment;
 use App\Models\ApartmentQrAccessToken;
 use App\Models\Document;
+use App\Models\Township;
+use App\Support\ApartmentAssignmentHistoryRecorder;
+use App\Support\ApartmentCodeGenerator;
 use App\Support\PermanentDeleteDependencyInspector;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -16,6 +19,39 @@ use Illuminate\Support\Str;
 
 class ApartmentController extends Controller
 {
+    public function show(string $identifier): JsonResponse
+    {
+        $normalizedIdentifier = trim((string) $identifier);
+        $numericId = is_numeric($normalizedIdentifier) ? (int) $normalizedIdentifier : 0;
+        $normalizedCode = ApartmentCodeGenerator::normalize($normalizedIdentifier);
+
+        $apartment = Apartment::query()
+            ->with([
+                'project:id,uuid,name,location',
+                'township:id,uuid,project_id,code,name,location,status',
+                'currentOwnerSale:id,uuid,sale_id,apartment_id,customer_id,ownership_sequence,deed_status,status',
+                'currentOwnerSale.customer:id,uuid,name',
+                'documents:id,module,document_type,reference_id,file_path,expiry_date,created_at',
+                'qrAccessToken:id,apartment_id,token,status',
+            ])
+            ->where(function ($query) use ($normalizedIdentifier, $normalizedCode, $numericId): void {
+                $query->where('uuid', $normalizedIdentifier);
+
+                if ($normalizedCode !== '') {
+                    $query->orWhere('apartment_code', $normalizedCode);
+                }
+
+                if ($numericId > 0) {
+                    $query->orWhere('id', $numericId);
+                }
+            })
+            ->firstOrFail();
+
+        return response()->json([
+            'data' => $this->apartmentPayload($apartment),
+        ]);
+    }
+
     public function index(Request $request): JsonResponse
     {
         $validated = $request->validate([
@@ -34,6 +70,9 @@ class ApartmentController extends Controller
             ->select([
                 'id',
                 'uuid',
+                'project_id',
+                'township_id',
+                'current_owner_sale_id',
                 'apartment_code',
                 'total_price',
                 'usage_type',
@@ -59,6 +98,10 @@ class ApartmentController extends Controller
                 'deleted_at',
             ])
             ->with([
+                'project:id,uuid,name,location',
+                'township:id,uuid,project_id,code,name,location,status',
+                'currentOwnerSale:id,uuid,sale_id,apartment_id,customer_id,ownership_sequence,deed_status,status',
+                'currentOwnerSale.customer:id,uuid,name',
                 'documents:id,module,document_type,reference_id,file_path,expiry_date,created_at',
                 'qrAccessToken:id,apartment_id,token,status',
             ])
@@ -84,7 +127,12 @@ class ApartmentController extends Controller
                     ->orWhere('south_boundary', 'like', "%{$search}%")
                     ->orWhere('east_boundary', 'like', "%{$search}%")
                     ->orWhere('west_boundary', 'like', "%{$search}%")
-                    ->orWhere('additional_info', 'like', "%{$search}%");
+                    ->orWhere('additional_info', 'like', "%{$search}%")
+                    ->orWhereHas('project', function ($projectQuery) use ($search) {
+                        $projectQuery
+                            ->where('name', 'like', "%{$search}%")
+                            ->orWhere('location', 'like', "%{$search}%");
+                    });
             });
         }
 
@@ -132,33 +180,24 @@ class ApartmentController extends Controller
     public function store(StoreApartmentRequest $request): JsonResponse
     {
         $data = $request->validated();
+        $data = $this->normalizeAssignmentData($data);
 
         $incomingUuid = (string) ($data['uuid'] ?? '');
-        $apartmentCode = trim((string) ($data['apartment_code'] ?? ''));
-        $matches = collect();
+        $apartmentCode = ApartmentCodeGenerator::normalize((string) ($data['apartment_code'] ?? ''));
+        $matchByUuid = $incomingUuid !== '' ? Apartment::withTrashed()->where('uuid', $incomingUuid)->first() : null;
+        $matchByCode = $apartmentCode !== '' ? Apartment::withTrashed()->where('apartment_code', $apartmentCode)->first() : null;
 
-        if ($incomingUuid !== '') {
-            $matchByUuid = Apartment::withTrashed()->where('uuid', $incomingUuid)->first();
-            if ($matchByUuid) {
-                $matches->push($matchByUuid);
-            }
-        }
-
-        if ($apartmentCode !== '') {
-            $matchByCode = Apartment::withTrashed()->where('apartment_code', $apartmentCode)->first();
-            if ($matchByCode) {
-                $matches->push($matchByCode);
-            }
-        }
-
-        $uniqueMatches = $matches->unique('id')->values();
-        if ($uniqueMatches->count() > 1) {
+        if ($matchByUuid && $matchByCode && $matchByUuid->id !== $matchByCode->id) {
             return response()->json([
                 'message' => 'Conflicting identifiers for apartment create request.',
             ], 409);
         }
 
-        $apartment = $uniqueMatches->first();
+        $apartment = $matchByUuid;
+        if (! $apartment && $matchByCode && $incomingUuid !== '' && $matchByCode->uuid === $incomingUuid) {
+            $apartment = $matchByCode;
+        }
+
         $created = false;
         $restored = false;
 
@@ -177,15 +216,30 @@ class ApartmentController extends Controller
             ], 409);
         }
 
+        $previousProjectId = $apartment->exists ? (int) ($apartment->project_id ?? 0) : null;
+        $previousTownshipId = $apartment->exists ? (int) ($apartment->township_id ?? 0) : null;
+
         $updateData = $data;
-        unset($updateData['uuid']);
+        unset($updateData['uuid'], $updateData['project_uuid'], $updateData['township_uuid']);
+        $updateData['apartment_code'] = ApartmentCodeGenerator::ensureUnique($apartmentCode, $apartment->uuid);
         $apartment->fill($updateData);
         $apartment->save();
+
+        if ($created || $restored || $previousProjectId !== (int) ($apartment->project_id ?? 0) || $previousTownshipId !== (int) ($apartment->township_id ?? 0)) {
+            ApartmentAssignmentHistoryRecorder::record(
+                $apartment->fresh(['project', 'township']),
+                optional($request->user())->id,
+                $created ? 'created' : ($restored ? 'restored' : 'reassigned'),
+                $previousProjectId ?: null,
+                $previousTownshipId ?: null,
+                $created ? 'Apartment created with township assignment.' : null,
+            );
+        }
 
         $this->ensureQrAccessToken($apartment, $request);
 
         return response()->json([
-            'data' => $this->apartmentPayload($apartment->fresh(['documents', 'qrAccessToken'])),
+            'data' => $this->apartmentPayload($apartment->fresh(['project', 'township', 'currentOwnerSale.customer', 'documents', 'qrAccessToken'])),
             'restored' => $restored,
         ], $created ? 201 : 200);
     }
@@ -198,14 +252,29 @@ class ApartmentController extends Controller
         }
 
         $data = $request->validated();
-        unset($data['uuid']);
+        $data = $this->normalizeAssignmentData($data);
+        $previousProjectId = (int) ($apartment->project_id ?? 0);
+        $previousTownshipId = (int) ($apartment->township_id ?? 0);
+
+        unset($data['uuid'], $data['project_uuid'], $data['township_uuid']);
         $apartment->fill($data);
         $apartment->save();
+
+        if ($previousProjectId !== (int) ($apartment->project_id ?? 0) || $previousTownshipId !== (int) ($apartment->township_id ?? 0)) {
+            ApartmentAssignmentHistoryRecorder::record(
+                $apartment->fresh(['project', 'township']),
+                optional($request->user())->id,
+                'reassigned',
+                $previousProjectId ?: null,
+                $previousTownshipId ?: null,
+                'Apartment township assignment updated.',
+            );
+        }
 
         $this->ensureQrAccessToken($apartment, $request);
 
         return response()->json([
-            'data' => $this->apartmentPayload($apartment->fresh(['documents', 'qrAccessToken'])),
+            'data' => $this->apartmentPayload($apartment->fresh(['project', 'township', 'currentOwnerSale.customer', 'documents', 'qrAccessToken'])),
         ]);
     }
 
@@ -266,11 +335,14 @@ class ApartmentController extends Controller
 
     private function apartmentPayload(Apartment $apartment): array
     {
-        $apartment->loadMissing('qrAccessToken');
+        $apartment->loadMissing('project', 'qrAccessToken', 'township', 'currentOwnerSale.customer');
 
         $base = $apartment->only([
             'id',
             'uuid',
+            'project_id',
+            'township_id',
+            'current_owner_sale_id',
             'apartment_code',
             'total_price',
             'usage_type',
@@ -295,6 +367,21 @@ class ApartmentController extends Controller
             'updated_at',
             'deleted_at',
         ]);
+
+        $base['project_uuid'] = $apartment->project?->uuid;
+        $base['project_name'] = $apartment->project?->name;
+        $base['project_location'] = $apartment->project?->location;
+        $base['township_uuid'] = $apartment->township?->uuid;
+        $base['township_code'] = $apartment->township?->code;
+        $base['township_name'] = $apartment->township?->name;
+        $base['township_location'] = $apartment->township?->location;
+        $base['current_owner_sale_uuid'] = $apartment->currentOwnerSale?->uuid;
+        $base['current_owner_sale_id'] = $apartment->currentOwnerSale?->id ?? $apartment->current_owner_sale_id;
+        $base['current_owner_sale_sale_id'] = $apartment->currentOwnerSale?->sale_id;
+        $base['current_owner_ownership_sequence'] = $apartment->currentOwnerSale?->ownership_sequence;
+        $base['current_owner_customer_id'] = $apartment->currentOwnerSale?->customer?->id ?? $apartment->currentOwnerSale?->customer_id;
+        $base['current_owner_customer_uuid'] = $apartment->currentOwnerSale?->customer?->uuid;
+        $base['current_owner_customer_name'] = $apartment->currentOwnerSale?->customer?->name;
 
         $documents = $apartment->relationLoaded('documents')
             ? $apartment->documents->sortByDesc(fn (Document $document) => $document->created_at?->getTimestamp() ?? 0)->values()
@@ -353,5 +440,18 @@ class ApartmentController extends Controller
         return in_array($extension, $imageExtensions, true)
             ? 'apartment_image'
             : 'apartment_document';
+    }
+
+    private function normalizeAssignmentData(array $data): array
+    {
+        $townshipId = (int) ($data['township_id'] ?? 0);
+        if ($townshipId > 0) {
+            $township = Township::withTrashed()->find($townshipId);
+            if ($township) {
+                $data['project_id'] = (int) $township->project_id;
+            }
+        }
+
+        return $data;
     }
 }

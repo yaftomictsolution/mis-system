@@ -1,6 +1,7 @@
 'use client'
 
 import type { ReactNode } from 'react'
+import { useLanguage } from "../../../app/context/LanguageContext";
 
 const colorStyles: Record<string, string> = {
   blue: 'bg-blue-100 text-blue-700 dark:bg-blue-500/10 dark:text-blue-400 border-blue-200 dark:border-blue-500/20',
@@ -23,9 +24,17 @@ export function Badge({
   className = '',
   color = 'blue',
 }: BadgeProps) {
+  const { tr } = useLanguage()
+  const translatedChildren =
+    typeof children === 'string'
+      ? tr(children)
+      : typeof children === 'number'
+        ? children
+        : children
+
   return (
     <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium border ${colorStyles[color]} ${className}`}>
-      {children}
+      {translatedChildren}
     </span>
   )
 }

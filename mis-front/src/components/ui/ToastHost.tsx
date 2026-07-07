@@ -3,12 +3,17 @@
 import { useEffect, useRef, useState } from "react";
 import { AlertCircle, CheckCircle2, Info, X } from "lucide-react";
 import { TOAST_EVENT_NAME, type ToastPayload } from "@/lib/notify";
+import { useLanguage } from "../../../app/context/LanguageContext";
 
 type ToastItem = {
   id: string;
   type: "success" | "error" | "info";
   message: string;
   durationMs: number;
+  translationKey?: string;
+  translationFallback?: string;
+  translationParams?: Record<string, string | number | boolean | null | undefined>;
+  translationCount?: number;
 };
 
 const DEFAULT_DURATION_MS = 3200;
@@ -43,6 +48,7 @@ function getStyles(type: ToastItem["type"]) {
 }
 
 export default function ToastHost() {
+  const { dir, t, tr } = useLanguage();
   const [toasts, setToasts] = useState<ToastItem[]>([]);
   const timersRef = useRef<Map<string, number>>(new Map());
 
@@ -60,6 +66,10 @@ export default function ToastHost() {
         type: detail.type,
         message: detail.message,
         durationMs: getDuration(detail),
+        translationKey: detail.translation_key,
+        translationFallback: detail.translation_fallback,
+        translationParams: detail.translation_params,
+        translationCount: detail.translation_count,
       };
 
       setToasts((prev) => [...prev, item].slice(-5));
@@ -94,21 +104,32 @@ export default function ToastHost() {
   if (!toasts.length) return null;
 
   return (
-    <div className="pointer-events-none fixed right-4 top-4 z-[100] flex w-full max-w-sm flex-col gap-2">
+    <div
+      className={`pointer-events-none fixed top-4 z-[100] flex w-full max-w-sm flex-col gap-2 ${
+        dir === "rtl" ? "left-4" : "right-4"
+      }`}
+    >
       {toasts.map((toast) => {
         const styles = getStyles(toast.type);
+        const resolvedMessage = toast.translationKey
+          ? t(toast.translationKey, toast.translationFallback ?? toast.message, {
+              params: toast.translationParams,
+              count: toast.translationCount,
+            })
+          : tr(toast.message);
         return (
           <div
             key={toast.id}
             className={`pointer-events-auto flex items-start gap-3 rounded-xl border px-3 py-3 shadow-lg ${styles.box}`}
           >
             <div className="mt-0.5">{styles.icon}</div>
-            <div className="flex-1 text-sm font-medium">{toast.message}</div>
+            <div className="flex-1 text-sm font-medium">{resolvedMessage}</div>
             <button
               type="button"
               onClick={() => dismiss(toast.id)}
               className="rounded p-0.5 opacity-70 transition-opacity hover:opacity-100"
-              aria-label="Dismiss notification"
+              aria-label={t("common.notifications.dismiss", "Dismiss notification")}
+              title={t("common.notifications.dismiss", "Dismiss notification")}
             >
               <X className="h-4 w-4" />
             </button>
