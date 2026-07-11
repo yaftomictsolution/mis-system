@@ -3,16 +3,21 @@
 namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
+use App\Http\Requests\ProcessPurchasePaymentRequest;
 use App\Http\Requests\ReceivePurchaseRequestRequest;
 use App\Http\Requests\StorePurchaseRequestRequest;
+use App\Models\Account;
 use App\Models\CompanyAsset;
 use App\Models\Material;
 use App\Models\PurchaseRequest;
 use App\Models\PurchaseRequestItem;
 use App\Models\StockMovement;
+use App\Models\User;
+use App\Services\AccountLedgerService;
 use App\Services\InventoryRequestApprovalAlertService;
 use App\Services\MaterialStockService;
 use App\Support\PermanentDeleteDependencyInspector;
+use App\Support\WorkflowRequesterResolver;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -25,7 +30,8 @@ class PurchaseRequestController extends Controller
 
     public function __construct(
         private readonly MaterialStockService $materialStocks,
-        private readonly InventoryRequestApprovalAlertService $approvalAlerts
+        private readonly InventoryRequestApprovalAlertService $approvalAlerts,
+        private readonly AccountLedgerService $accountLedgerService
     ) {
     }
 
@@ -52,6 +58,8 @@ class PurchaseRequestController extends Controller
                 'vendor:id,uuid,name',
                 'requestedByEmployee:id,uuid,first_name,last_name,email',
                 'approvedByUser:id,name',
+                'paymentProcessedByUser:id,name',
+                'paymentAccount:id,uuid,name,currency',
                 'receivedByUser:id,name',
                 'items.material:id,uuid,name,unit,quantity,updated_at',
                 'items.companyAsset:id,uuid,asset_code,asset_name,asset_type,current_warehouse_id',
@@ -171,7 +179,7 @@ class PurchaseRequestController extends Controller
             'project_id' => isset($data['project_id']) ? (int) $data['project_id'] : null,
             'warehouse_id' => (int) $data['warehouse_id'],
             'vendor_id' => isset($data['vendor_id']) ? (int) $data['vendor_id'] : null,
-            'requested_by_employee_id' => (int) $data['requested_by_employee_id'],
+            'requested_by_employee_id' => $this->resolveRequestedByEmployeeId($data, $request->user(), $purchaseRequest),
             'status' => 'pending',
             'notes' => isset($data['notes']) ? trim((string) $data['notes']) ?: null : null,
         ]);
@@ -217,7 +225,7 @@ class PurchaseRequestController extends Controller
             'project_id' => isset($data['project_id']) ? (int) $data['project_id'] : null,
             'warehouse_id' => (int) $data['warehouse_id'],
             'vendor_id' => isset($data['vendor_id']) ? (int) $data['vendor_id'] : null,
-            'requested_by_employee_id' => (int) $data['requested_by_employee_id'],
+            'requested_by_employee_id' => $this->resolveRequestedByEmployeeId($data, $request->user(), $purchaseRequest),
             'notes' => isset($data['notes']) ? trim((string) $data['notes']) ?: null : null,
         ]);
         $purchaseRequest->save();
@@ -279,6 +287,10 @@ class PurchaseRequestController extends Controller
 
     public function approve(Request $request, string $uuid): JsonResponse
     {
+        if (! $this->canApprovePurchase($request->user())) {
+            return response()->json(['message' => 'Only Admin or purchase approvers can approve purchase requests.'], 403);
+        }
+
         $purchaseRequest = PurchaseRequest::query()->with('items')->where('uuid', $uuid)->firstOrFail();
         if ($purchaseRequest->status !== 'pending') {
             return response()->json(['message' => 'Only pending purchase requests can be approved.'], 409);
@@ -296,23 +308,33 @@ class PurchaseRequestController extends Controller
         $purchaseRequest->approved_at = now();
         $purchaseRequest->save();
 
+        $fresh = $purchaseRequest->fresh([
+            'sourceMaterialRequest',
+            'project',
+            'warehouse',
+            'vendor',
+            'requestedByEmployee',
+            'approvedByUser',
+            'receivedByUser',
+            'items.material',
+            'items.companyAsset',
+        ]);
+
+        if ($fresh) {
+            $this->approvalAlerts->notifyFinanceForPurchasePayment($fresh);
+        }
+
         return response()->json([
-            'data' => $this->payload($purchaseRequest->fresh([
-                'sourceMaterialRequest',
-                'project',
-                'warehouse',
-                'vendor',
-                'requestedByEmployee',
-                'approvedByUser',
-                'receivedByUser',
-                'items.material',
-                'items.companyAsset',
-            ])),
+            'data' => $this->payload($fresh ?? $purchaseRequest),
         ]);
     }
 
     public function reject(Request $request, string $uuid): JsonResponse
     {
+        if (! $this->canApprovePurchase($request->user())) {
+            return response()->json(['message' => 'Only Admin or purchase approvers can reject purchase requests.'], 403);
+        }
+
         $purchaseRequest = PurchaseRequest::query()->where('uuid', $uuid)->firstOrFail();
         if ($purchaseRequest->status !== 'pending') {
             return response()->json(['message' => 'Only pending purchase requests can be rejected.'], 409);
@@ -338,11 +360,97 @@ class PurchaseRequestController extends Controller
         ]);
     }
 
+    public function processPayment(ProcessPurchasePaymentRequest $request, string $uuid): JsonResponse
+    {
+        if (! $this->canFinancePurchase($request->user())) {
+            return response()->json(['message' => 'Only Admin, Accountant, Finance, or purchase finance users can process purchase payments.'], 403);
+        }
+
+        $purchaseRequest = PurchaseRequest::query()->with('items')->where('uuid', $uuid)->firstOrFail();
+        if ($purchaseRequest->status !== 'approved') {
+            return response()->json(['message' => 'Only approved purchase requests can be paid.'], 409);
+        }
+
+        if ($purchaseRequest->payment_account_transaction_id) {
+            return response()->json(['message' => 'This purchase request already has a posted payment.'], 409);
+        }
+
+        $validated = $request->validated();
+        $account = Account::query()->findOrFail((int) $validated['account_id']);
+        $paymentDate = $request->filled('payment_date') ? $request->date('payment_date') : now();
+        $paymentAmount = round((float) $validated['payment_amount'], 2);
+        $notes = isset($validated['notes']) ? trim((string) $validated['notes']) ?: null : null;
+        $actorId = $request->user()?->id;
+
+        DB::transaction(function () use ($purchaseRequest, $account, $paymentDate, $paymentAmount, $notes, $actorId): void {
+            $purchaseRequest = PurchaseRequest::query()->lockForUpdate()->whereKey($purchaseRequest->id)->firstOrFail();
+
+            $posting = $this->accountLedgerService->postModuleTransaction(
+                accountId: (int) $account->id,
+                sourceAmount: $paymentAmount,
+                sourceCurrency: (string) $account->currency,
+                direction: 'out',
+                module: 'inventory',
+                referenceType: 'purchase_request_payment',
+                referenceUuid: (string) $purchaseRequest->uuid,
+                description: sprintf('Purchase request payment for %s', $purchaseRequest->request_no),
+                paymentMethod: 'purchase_request',
+                transactionDate: $paymentDate,
+                actorId: $actorId,
+                metadata: [
+                    'purchase_request_id' => $purchaseRequest->id,
+                    'purchase_request_uuid' => $purchaseRequest->uuid,
+                    'purchase_request_no' => $purchaseRequest->request_no,
+                ],
+                errorKey: 'account_id'
+            );
+
+            $purchaseRequest->status = 'paid';
+            $purchaseRequest->payment_processed_by_user_id = $actorId;
+            $purchaseRequest->payment_processed_at = $paymentDate;
+            $purchaseRequest->payment_account_id = $account->id;
+            $purchaseRequest->payment_account_transaction_id = $posting['transaction']->id;
+            $purchaseRequest->payment_amount = $paymentAmount;
+            $purchaseRequest->payment_currency_code = $posting['account_currency'];
+            $purchaseRequest->payment_exchange_rate_snapshot = $posting['exchange_rate_snapshot'];
+            $purchaseRequest->payment_account_amount = $posting['account_amount'];
+            $purchaseRequest->payment_slip_no = $purchaseRequest->payment_slip_no ?: $this->nextPaymentSlipNo();
+            $purchaseRequest->payment_notes = $notes;
+            $purchaseRequest->save();
+        });
+
+        $fresh = $purchaseRequest->fresh([
+            'sourceMaterialRequest',
+            'project',
+            'warehouse',
+            'vendor',
+            'requestedByEmployee',
+            'approvedByUser',
+            'paymentProcessedByUser',
+            'paymentAccount',
+            'receivedByUser',
+            'items.material',
+            'items.companyAsset',
+        ]);
+
+        if ($fresh) {
+            $this->approvalAlerts->notifyStorekeepersForPurchaseReceive($fresh);
+        }
+
+        return response()->json([
+            'data' => $this->payload($fresh ?? $purchaseRequest),
+        ]);
+    }
+
     public function receive(ReceivePurchaseRequestRequest $request, string $uuid): JsonResponse
     {
+        if (! $this->canReceivePurchase($request->user())) {
+            return response()->json(['message' => 'Only Admin, Storekeeper, or purchase receivers can receive approved purchase requests.'], 403);
+        }
+
         $purchaseRequest = PurchaseRequest::query()->with(['items.material', 'items.companyAsset'])->where('uuid', $uuid)->firstOrFail();
-        if (! in_array($purchaseRequest->status, ['approved', 'partial_received'], true)) {
-            return response()->json(['message' => 'Only approved purchase requests can be received.'], 409);
+        if (! in_array($purchaseRequest->status, ['approved', 'paid', 'partial_received'], true)) {
+            return response()->json(['message' => 'Only approved or paid purchase requests can be received.'], 409);
         }
 
         $validated = $request->validated();
@@ -587,6 +695,35 @@ class PurchaseRequestController extends Controller
             $purchaseRequest->requestedByEmployee?->first_name,
             $purchaseRequest->requestedByEmployee?->last_name,
         ])));
+        $estimatedGrandTotal = 0.0;
+        $approvedGrandTotal = 0.0;
+        $receivedGrandTotal = 0.0;
+        $hasApprovedWorkflow = in_array((string) $purchaseRequest->status, ['approved', 'paid', 'partial_received', 'received'], true);
+
+        foreach ($purchaseRequest->items as $item) {
+            $requestedQty = max(0, (float) $item->quantity_requested);
+            $approvedQty = max(0, (float) $item->quantity_approved);
+            $receivedQty = max(0, (float) $item->quantity_received);
+            $estimatedUnitPrice = $item->estimated_unit_price !== null ? max(0, (float) $item->estimated_unit_price) : null;
+            $actualUnitPrice = $item->actual_unit_price !== null ? max(0, (float) $item->actual_unit_price) : null;
+            $estimatedLineTotal = $item->estimated_line_total !== null
+                ? max(0, (float) $item->estimated_line_total)
+                : ($estimatedUnitPrice !== null ? round($requestedQty * $estimatedUnitPrice, 2) : 0.0);
+            $estimatedGrandTotal += $estimatedLineTotal;
+
+            if ($hasApprovedWorkflow) {
+                $pricedApprovedQty = $approvedQty > 0 ? $approvedQty : $requestedQty;
+                $approvedGrandTotal += $estimatedUnitPrice !== null
+                    ? round($pricedApprovedQty * $estimatedUnitPrice, 2)
+                    : $estimatedLineTotal;
+            }
+
+            if ($receivedQty > 0) {
+                $receivedGrandTotal += $item->actual_line_total !== null
+                    ? max(0, (float) $item->actual_line_total)
+                    : round($receivedQty * (float) ($actualUnitPrice ?? $estimatedUnitPrice ?? 0), 2);
+            }
+        }
 
         return [
             'id' => $purchaseRequest->id,
@@ -607,17 +744,35 @@ class PurchaseRequestController extends Controller
             'vendor_name' => $purchaseRequest->vendor?->name,
             'requested_by_employee_id' => $purchaseRequest->requested_by_employee_id,
             'requested_by_employee_uuid' => $purchaseRequest->requestedByEmployee?->uuid,
+            'requested_by_employee_email' => $purchaseRequest->requestedByEmployee?->email,
             'requested_by_employee_name' => $employeeName !== '' ? $employeeName : null,
             'status' => $purchaseRequest->status,
             'approved_by_user_id' => $purchaseRequest->approved_by_user_id,
             'approved_by_user_name' => $purchaseRequest->approvedByUser?->name,
             'approved_at' => optional($purchaseRequest->approved_at)->toISOString(),
+            'payment_processed_by_user_id' => $purchaseRequest->payment_processed_by_user_id,
+            'payment_processed_by_user_name' => $purchaseRequest->paymentProcessedByUser?->name,
+            'payment_processed_at' => optional($purchaseRequest->payment_processed_at)->toISOString(),
+            'payment_account_id' => $purchaseRequest->payment_account_id,
+            'payment_account_uuid' => $purchaseRequest->paymentAccount?->uuid,
+            'payment_account_name' => $purchaseRequest->paymentAccount?->name,
+            'payment_account_currency' => $purchaseRequest->paymentAccount?->currency,
+            'payment_account_transaction_id' => $purchaseRequest->payment_account_transaction_id,
+            'payment_amount' => $purchaseRequest->payment_amount !== null ? (float) $purchaseRequest->payment_amount : null,
+            'payment_currency_code' => $purchaseRequest->payment_currency_code,
+            'payment_exchange_rate_snapshot' => $purchaseRequest->payment_exchange_rate_snapshot !== null ? (float) $purchaseRequest->payment_exchange_rate_snapshot : null,
+            'payment_account_amount' => $purchaseRequest->payment_account_amount !== null ? (float) $purchaseRequest->payment_account_amount : null,
+            'payment_slip_no' => $purchaseRequest->payment_slip_no,
+            'payment_notes' => $purchaseRequest->payment_notes,
             'received_by_user_id' => $purchaseRequest->received_by_user_id,
             'received_by_user_name' => $purchaseRequest->receivedByUser?->name,
             'received_at' => optional($purchaseRequest->received_at)->toISOString(),
             'purchase_receipt_no' => $purchaseRequest->purchase_receipt_no,
             'requested_at' => optional($purchaseRequest->requested_at)->toISOString(),
             'notes' => $purchaseRequest->notes,
+            'estimated_grand_total' => round($estimatedGrandTotal, 2),
+            'approved_grand_total' => round($approvedGrandTotal, 2),
+            'received_grand_total' => round($receivedGrandTotal, 2),
             'items' => $purchaseRequest->items->map(function (PurchaseRequestItem $item): array {
                 return [
                     'id' => $item->id,
@@ -652,6 +807,52 @@ class PurchaseRequestController extends Controller
     private function isEditable(?string $status): bool
     {
         return in_array((string) $status, ['', 'pending'], true);
+    }
+
+    private function canApprovePurchase(?User $user): bool
+    {
+        if (! $user) {
+            return false;
+        }
+
+        return $user->hasRole('Admin')
+            || $user->can('purchase_requests.approve')
+            || $user->can('inventory.approve');
+    }
+
+    private function canFinancePurchase(?User $user): bool
+    {
+        if (! $user) {
+            return false;
+        }
+
+        return $user->hasAnyRole(['Admin', 'Accountant', 'Finance', 'FinanceManager', 'Finance Manager'])
+            || $user->can('purchase_requests.finance');
+    }
+
+    private function canReceivePurchase(?User $user): bool
+    {
+        if (! $user) {
+            return false;
+        }
+
+        return $user->hasAnyRole(['Admin', 'Storekeeper', 'Warehouse Manager', 'WarehouseManager', 'Accountant'])
+            || $user->can('purchase_requests.receive')
+            || $user->can('inventory.issue');
+    }
+
+    private function resolveRequestedByEmployeeId(array $data, ?User $user, ?PurchaseRequest $purchaseRequest = null): int
+    {
+        $requestedEmployeeId = ! empty($data['requested_by_employee_id'])
+            ? (int) $data['requested_by_employee_id']
+            : ($purchaseRequest?->requested_by_employee_id ? (int) $purchaseRequest->requested_by_employee_id : null);
+
+        return WorkflowRequesterResolver::resolveRequesterEmployeeIdOrCreate(
+            $user,
+            $requestedEmployeeId,
+            null,
+            ! empty($data['project_id']) ? (int) $data['project_id'] : null,
+        );
     }
 
     private function normalizeRequestType(string $value): string
@@ -716,5 +917,10 @@ class PurchaseRequestController extends Controller
     private function nextPurchaseReceiptNo(): string
     {
         return 'PIR-' . str_pad((string) ((int) PurchaseRequest::withTrashed()->whereNotNull('purchase_receipt_no')->count() + 1), 6, '0', STR_PAD_LEFT);
+    }
+
+    private function nextPaymentSlipNo(): string
+    {
+        return 'PPS-' . str_pad((string) ((int) PurchaseRequest::withTrashed()->whereNotNull('payment_slip_no')->count() + 1), 6, '0', STR_PAD_LEFT);
     }
 }

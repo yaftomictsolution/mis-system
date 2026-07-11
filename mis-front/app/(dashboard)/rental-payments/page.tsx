@@ -103,7 +103,7 @@ export default function RentalPaymentsPage() {
   const permissions = useSelector((s: RootState) => s.auth.user?.permissions ?? []);
   const roles = useSelector((s: RootState) => s.auth.user?.roles ?? []);
   const isAdmin = hasAnyRole(roles, "Admin");
-  const canReviewPayments = isAdmin || permissions.includes("sales.approve");
+  const canReviewPayments = isAdmin || permissions.includes("rental_payments.approve");
   const canProcessPayments =
     isAdmin ||
     permissions.includes("installments.pay") ||
@@ -454,7 +454,14 @@ export default function RentalPaymentsPage() {
 
   return (
     <RequirePermission
-      permission={["installments.pay", "sales.approve", "accounts.view", "apartments.view"]}
+      permission={[
+        "rental_payments.view",
+        "rental_payments.process",
+        "rental_payments.approve",
+        "installments.pay",
+        "accounts.view",
+        "apartments.view",
+      ]}
       role={["Admin", "Accountant", "Finance", "FinanceManager", "Finance Manager"]}
     >
       <div className="mx-auto max-w-[1600px] p-6 lg:p-8">

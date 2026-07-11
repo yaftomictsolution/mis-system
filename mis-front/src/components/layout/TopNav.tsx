@@ -12,6 +12,7 @@ import {
   LogOut,
   Menu,
   Moon,
+  Package,
   Search,
   Settings,
   Sun,
@@ -138,6 +139,18 @@ function mapApiNotification(
     tone = unread ? "success" : "info";
     icon = CheckCircle2;
   } else if (category === "rental_rejected") {
+    tone = unread ? "warning" : "info";
+    icon = AlertTriangle;
+  } else if (category === "material_request_approval_required" || category === "asset_request_approval_required" || category === "purchase_request_approval_required") {
+    tone = unread ? "warning" : "info";
+    icon = FileText;
+  } else if (category === "asset_request_allocation_required") {
+    tone = unread ? "warning" : "info";
+    icon = Package;
+  } else if (category === "material_request_approved" || category === "asset_request_approved" || category === "purchase_request_approved") {
+    tone = unread ? "success" : "info";
+    icon = CheckCircle2;
+  } else if (category === "material_request_rejected" || category === "asset_request_rejected" || category === "purchase_request_rejected") {
     tone = unread ? "warning" : "info";
     icon = AlertTriangle;
   }
@@ -417,6 +430,22 @@ export default function TopNav() {
     }
     if (item.saleUuid) {
       router.push(`/apartment-sale-financial?uuid=${encodeURIComponent(item.saleUuid)}`);
+    }
+    if (item.category === "material_request_approval_required") {
+      router.push("/inventory-requests?queue=waiting-approval");
+      return;
+    }
+    if (item.category === "asset_request_approval_required") {
+      router.push("/asset-requests?queue=waiting-approval");
+      return;
+    }
+    if (item.category === "asset_request_allocation_required") {
+      router.push("/asset-requests?queue=allocate-ready");
+      return;
+    }
+    if (item.category === "purchase_request_approval_required") {
+      router.push("/purchase-requests?queue=waiting-approval");
+      return;
     }
   };
 

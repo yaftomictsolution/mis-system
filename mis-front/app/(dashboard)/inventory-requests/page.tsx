@@ -80,6 +80,14 @@ function toDateLabel(value?: number | null): string {
   return new Date(value).toLocaleDateString();
 }
 
+function normalizeEmail(value?: string | null): string {
+  return String(value ?? "").trim().toLowerCase();
+}
+
+function isPendingApprovalStatus(status?: string | null): boolean {
+  return status === "pending_admin_approval" || status === "pending";
+}
+
 function createItem(): MaterialRequestFormItemState {
   return { uuid: crypto.randomUUID(), material_id: "", quantity_requested: "", unit: "", notes: "" };
 }
@@ -157,10 +165,11 @@ function normalizeForm(row: MaterialRequestRow): MaterialRequestFormState {
 }
 
 function statusBadge(status: string, tr: (text: string) => string) {
-  if (status === "pending_admin_approval") return <Badge color="amber">{tr("Waiting Approval")}</Badge>;
+  if (isPendingApprovalStatus(status)) return <Badge color="amber">{tr("Waiting Approval")}</Badge>;
   if (status === "approved") return <Badge color="blue">{tr("Approved")}</Badge>;
   if (status === "partial_issued") return <Badge color="amber">{tr("Partial Issued")}</Badge>;
   if (status === "issued") return <Badge color="emerald">{tr("Issued")}</Badge>;
+  if (status === "returned") return <Badge color="amber">{tr("Returned")}</Badge>;
   if (status === "rejected") return <Badge color="red">{tr("Rejected")}</Badge>;
   return <Badge color="slate">{tr(status || "Draft")}</Badge>;
 }
@@ -199,6 +208,7 @@ export default function MaterialRequestsPage() {
   const searchParams = useSearchParams();
   const permissions = useSelector((state: RootState) => state.auth.user?.permissions ?? []);
   const roles = useSelector((state: RootState) => state.auth.user?.roles ?? []);
+  const currentUserEmail = useSelector((state: RootState) => state.auth.user?.email ?? "");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [rows, setRows] = useState<MaterialRequestRow[]>([]);
@@ -222,8 +232,11 @@ export default function MaterialRequestsPage() {
   const [returnForm, setReturnForm] = useState<ReturnFormState>({ warehouse_id: "", return_date: today(), notes: "", items: [] });
 
   const canCreate = useMemo(
-    () => hasAnyRole(roles, ["Admin", "ProjectManager"]),
-    [roles]
+    () =>
+      hasAnyRole(roles, ["Admin", "ProjectManager"]) ||
+      permissions.includes("inventory.request") ||
+      permissions.includes("material_requests.create"),
+    [permissions, roles]
   );
   const canApprove = useMemo(
     () => hasAnyRole(roles, "Admin") || permissions.includes("inventory.approve") || permissions.includes("material_requests.approve"),
@@ -234,8 +247,30 @@ export default function MaterialRequestsPage() {
     [permissions, roles]
   );
   const canReturn = useMemo(
-    () => hasAnyRole(roles, "ProjectManager"),
-    [roles]
+    () =>
+      hasAnyRole(roles, ["Admin", "Storekeeper", "ProjectManager"]) ||
+      permissions.includes("inventory.issue") ||
+      permissions.includes("material_requests.issue") ||
+      permissions.includes("inventory.request"),
+    [permissions, roles]
+  );
+  const canReturnAny = useMemo(
+    () =>
+      hasAnyRole(roles, ["Admin", "Storekeeper"]) ||
+      permissions.includes("inventory.issue") ||
+      permissions.includes("material_requests.issue"),
+    [permissions, roles]
+  );
+  const canReturnOwnProjectManagerMaterial = useCallback(
+    (row: MaterialRequestRow): boolean =>
+      (hasAnyRole(roles, "ProjectManager") || permissions.includes("inventory.request")) &&
+      normalizeEmail(row.requested_by_employee_email) !== "" &&
+      normalizeEmail(row.requested_by_employee_email) === normalizeEmail(currentUserEmail),
+    [currentUserEmail, permissions, roles]
+  );
+  const canReturnRow = useCallback(
+    (row: MaterialRequestRow): boolean => canReturnAny || canReturnOwnProjectManagerMaterial(row),
+    [canReturnAny, canReturnOwnProjectManagerMaterial]
   );
   const canCreatePurchaseFromShortage = canIssue;
   const activeQueue = useMemo<MaterialRequestQueueFilter>(() => normalizeQueueFilter(searchParams.get("queue")), [searchParams]);
@@ -319,7 +354,7 @@ export default function MaterialRequestsPage() {
   );
 
   const summary = useMemo(() => ({
-    pending: rows.filter((row) => row.status === "pending_admin_approval").length,
+    pending: rows.filter((row) => isPendingApprovalStatus(row.status)).length,
     approved: rows.filter((row) => row.status === "approved").length,
     partial: rows.filter((row) => row.status === "partial_issued").length,
     issued: rows.filter((row) => row.status === "issued").length,
@@ -333,7 +368,7 @@ export default function MaterialRequestsPage() {
 
   const filteredTableRows = useMemo(() => {
     if (activeQueue === "waiting-approval") {
-      return tableRows.filter((row) => row.status === "pending_admin_approval");
+      return tableRows.filter((row) => isPendingApprovalStatus(row.status));
     }
     if (activeQueue === "issue-ready") {
       return tableRows.filter((row) => row.status === "approved" || row.status === "partial_issued");
@@ -575,7 +610,7 @@ export default function MaterialRequestsPage() {
             {canCreate && item.can_delete && (
               <button type="button" onClick={() => setPendingDelete(item)} className={`${actionBtn} border border-red-200 bg-red-50 text-red-700 hover:bg-red-100`}>{tr("Delete")}</button>
             )}
-            {canApprove && item.status === "pending_admin_approval" && (
+            {canApprove && isPendingApprovalStatus(item.status) && (
               <>
                 <button type="button" onClick={() => setApproveTarget(item)} className={`${actionBtn} border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100`}>{tr("Approve")}</button>
                 <button type="button" onClick={() => setRejectTarget(item)} className={`${actionBtn} border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200`}>{tr("Reject")}</button>
@@ -584,7 +619,7 @@ export default function MaterialRequestsPage() {
             {canIssue && (item.status === "approved" || item.status === "partial_issued") && (
               <button type="button" onClick={() => openIssue(item)} className={`${actionBtn} border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100`}>{tr("Issue")}</button>
             )}
-            {canReturn && hasReturnableItems && (item.status === "partial_issued" || item.status === "issued") && (
+            {canReturn && canReturnRow(item) && hasReturnableItems && (item.status === "partial_issued" || item.status === "issued") && (
               <button type="button" onClick={() => openReturn(item)} className={`${actionBtn} border border-purple-200 bg-purple-50 text-purple-700 hover:bg-purple-100`}>{tr("Return")}</button>
             )}
             {canCreatePurchaseRequest && (
@@ -603,10 +638,13 @@ export default function MaterialRequestsPage() {
         );
       },
     },
-  ], [canApprove, canCreate, canCreatePurchaseFromShortage, canIssue, canReturn, materials, openEdit, openIssue, openPurchaseRequest, openReturn, tr]);
+  ], [canApprove, canCreate, canCreatePurchaseFromShortage, canIssue, canReturn, canReturnRow, materials, openEdit, openIssue, openPurchaseRequest, openReturn, tr]);
 
   return (
-    <RequirePermission permission={["material_requests.view", "inventory.request"]}>
+    <RequirePermission
+      permission={["material_requests.view", "inventory.request", "inventory.issue", "material_requests.issue", "inventory.approve", "material_requests.approve"]}
+      role={["Admin", "ProjectManager", "Storekeeper", "Warehouse Manager", "WarehouseManager"]}
+    >
       <div className="mx-auto max-w-[1600px] p-6 lg:p-8">
       
           <PageHeader

@@ -50,6 +50,7 @@ use App\Support\ApartmentCodeGenerator;
 use App\Support\ApartmentAssignmentHistoryRecorder;
 use App\Support\ApartmentSaleCustomerAmounts;
 use App\Support\ApartmentSaleOwnershipResolver;
+use App\Support\WorkflowRequesterResolver;
 use App\Models\SyncInbox;
 use Carbon\CarbonImmutable;
 use Illuminate\Database\QueryException;
@@ -478,7 +479,7 @@ class SyncController extends Controller
             $request->validate([
                 'payload.project_id' => ['nullable', 'integer', 'min:1', Rule::exists('projects', 'id')],
                 'payload.warehouse_id' => ['required', 'integer', 'min:1', Rule::exists('warehouses', 'id')],
-                'payload.requested_by_employee_id' => ['required', 'integer', 'min:1', Rule::exists('employees', 'id')],
+                'payload.requested_by_employee_id' => ['nullable', 'integer', 'min:1', Rule::exists('employees', 'id')],
                 'payload.notes' => ['nullable', 'string'],
                 'payload.items' => ['required', 'array', 'min:1'],
                 'payload.items.*.uuid' => ['nullable', 'string', 'size:36'],
@@ -498,7 +499,7 @@ class SyncController extends Controller
                 'payload.project_id' => ['nullable', 'integer', 'min:1', Rule::exists('projects', 'id')],
                 'payload.warehouse_id' => ['required', 'integer', 'min:1', Rule::exists('warehouses', 'id')],
                 'payload.vendor_id' => ['nullable', 'integer', 'min:1', Rule::exists('vendors', 'id')],
-                'payload.requested_by_employee_id' => ['required', 'integer', 'min:1', Rule::exists('employees', 'id')],
+                'payload.requested_by_employee_id' => ['nullable', 'integer', 'min:1', Rule::exists('employees', 'id')],
                 'payload.notes' => ['nullable', 'string'],
                 'payload.items' => ['required', 'array', 'min:1'],
                 'payload.items.*.uuid' => ['nullable', 'string', 'size:36'],
@@ -519,7 +520,7 @@ class SyncController extends Controller
         if ($entity === 'asset_requests') {
             $request->validate([
                 'payload.project_id' => ['nullable', 'integer', 'min:1', Rule::exists('projects', 'id')],
-                'payload.requested_by_employee_id' => ['required', 'integer', 'min:1', Rule::exists('employees', 'id')],
+                'payload.requested_by_employee_id' => ['nullable', 'integer', 'min:1', Rule::exists('employees', 'id')],
                 'payload.requested_asset_id' => ['nullable', 'integer', 'min:1', Rule::exists('company_assets', 'id')],
                 'payload.asset_type' => ['nullable', Rule::in(['vehicle', 'machine', 'tool', 'IT'])],
                 'payload.quantity_requested' => ['required', 'numeric', 'min:0.01'],
@@ -1461,7 +1462,15 @@ class SyncController extends Controller
                 ? ($payload['project_id'] !== null ? (int) $payload['project_id'] : null)
                 : $materialRequest->project_id;
             $materialRequest->warehouse_id = (int) ($payload['warehouse_id'] ?? $materialRequest->warehouse_id);
-            $materialRequest->requested_by_employee_id = (int) ($payload['requested_by_employee_id'] ?? $materialRequest->requested_by_employee_id);
+            $requestedEmployeeId = isset($payload['requested_by_employee_id']) && $payload['requested_by_employee_id'] !== null
+                ? (int) $payload['requested_by_employee_id']
+                : ($materialRequest->requested_by_employee_id ? (int) $materialRequest->requested_by_employee_id : null);
+            $materialRequest->requested_by_employee_id = WorkflowRequesterResolver::resolveRequesterEmployeeIdOrCreate(
+                $actorId > 0 ? User::query()->find($actorId) : null,
+                $requestedEmployeeId,
+                null,
+                $materialRequest->project_id ? (int) $materialRequest->project_id : null,
+            );
             $materialRequest->status = 'pending';
             $materialRequest->notes = array_key_exists('notes', $payload)
                 ? (trim((string) ($payload['notes'] ?? '')) !== '' ? trim((string) $payload['notes']) : null)
@@ -1477,6 +1486,7 @@ class SyncController extends Controller
                     'quantity_requested' => round((float) ($row['quantity_requested'] ?? 0), 2),
                     'quantity_approved' => 0,
                     'quantity_issued' => 0,
+                    'quantity_returned' => 0,
                     'unit' => trim((string) ($row['unit'] ?? '')),
                     'notes' => isset($row['notes']) && trim((string) $row['notes']) !== '' ? trim((string) $row['notes']) : null,
                 ]);
@@ -1530,7 +1540,15 @@ class SyncController extends Controller
             $purchaseRequest->vendor_id = array_key_exists('vendor_id', $payload)
                 ? ($payload['vendor_id'] !== null ? (int) $payload['vendor_id'] : null)
                 : $purchaseRequest->vendor_id;
-            $purchaseRequest->requested_by_employee_id = (int) ($payload['requested_by_employee_id'] ?? $purchaseRequest->requested_by_employee_id);
+            $requestedEmployeeId = isset($payload['requested_by_employee_id']) && $payload['requested_by_employee_id'] !== null
+                ? (int) $payload['requested_by_employee_id']
+                : ($purchaseRequest->requested_by_employee_id ? (int) $purchaseRequest->requested_by_employee_id : null);
+            $purchaseRequest->requested_by_employee_id = WorkflowRequesterResolver::resolveRequesterEmployeeIdOrCreate(
+                $actorId > 0 ? User::query()->find($actorId) : null,
+                $requestedEmployeeId,
+                null,
+                $purchaseRequest->project_id ? (int) $purchaseRequest->project_id : null,
+            );
             $purchaseRequest->status = 'pending';
             $purchaseRequest->notes = array_key_exists('notes', $payload)
                 ? (trim((string) ($payload['notes'] ?? '')) !== '' ? trim((string) $payload['notes']) : null)
@@ -1626,7 +1644,15 @@ class SyncController extends Controller
             $assetRequest->project_id = array_key_exists('project_id', $payload)
                 ? ($payload['project_id'] !== null ? (int) $payload['project_id'] : null)
                 : $assetRequest->project_id;
-            $assetRequest->requested_by_employee_id = (int) ($payload['requested_by_employee_id'] ?? $assetRequest->requested_by_employee_id);
+            $requestedEmployeeId = isset($payload['requested_by_employee_id']) && $payload['requested_by_employee_id'] !== null
+                ? (int) $payload['requested_by_employee_id']
+                : ($assetRequest->requested_by_employee_id ? (int) $assetRequest->requested_by_employee_id : null);
+            $assetRequest->requested_by_employee_id = WorkflowRequesterResolver::resolveRequesterEmployeeIdOrCreate(
+                $actorId > 0 ? User::query()->find($actorId) : null,
+                $requestedEmployeeId,
+                null,
+                $assetRequest->project_id ? (int) $assetRequest->project_id : null,
+            );
             $assetRequest->requested_asset_id = array_key_exists('requested_asset_id', $payload)
                 ? ($payload['requested_asset_id'] !== null ? (int) $payload['requested_asset_id'] : null)
                 : $assetRequest->requested_asset_id;

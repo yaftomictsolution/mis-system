@@ -597,6 +597,107 @@ class ApartmentRentalController extends Controller
             ], 422);
         }
 
+        if (!in_array((string) $payment->status, ['pending', 'pending_admin_approval'], true)) {
+            return response()->json([
+                'message' => 'Only pending rental bills can be approved.',
+            ], 422);
+        }
+
+        $payment->status = 'approved_for_payment';
+        $payment->approved_by = (int) $actor->id;
+        $payment->approved_at = now();
+        $payment->save();
+
+        return response()->json([
+            'message' => 'Bill approved for payment processing.',
+            'data' => [
+                'rental' => $this->rentalPayload($rental->fresh(['apartment', 'tenant'])),
+                'payment' => $payment->fresh(['approver']),
+            ],
+        ]);
+    }
+
+    public function rejectPayment(Request $request, string $uuid): JsonResponse
+    {
+        $actor = $request->user();
+        if (!$actor || !$actor->can('rental_payments.approve')) {
+            return response()->json([
+                'message' => 'Only finance users can reject rental payments.',
+            ], 403);
+        }
+
+        $payment = RentalPayment::query()
+            ->with(['rental'])
+            ->where('uuid', $uuid)
+            ->firstOrFail();
+
+        $rental = $payment->rental;
+        if (!$rental) {
+            return response()->json([
+                'message' => 'Rental contract not found for this bill.',
+            ], 404);
+        }
+
+        if (!in_array((string) $payment->status, ['pending', 'pending_admin_approval'], true)) {
+            return response()->json([
+                'message' => 'Only pending rental bills can be rejected.',
+            ], 422);
+        }
+
+        $data = $request->validate([
+            'notes' => ['nullable', 'string', 'max:1000'],
+        ]);
+
+        $payment->status = 'rejected';
+        $payment->approved_by = (int) $actor->id;
+        $payment->approved_at = now();
+        if (!empty($data['notes'])) {
+            $payment->notes = trim((string) $data['notes']);
+        }
+        $payment->save();
+
+        return response()->json([
+            'message' => 'Bill rejected.',
+            'data' => [
+                'rental' => $this->rentalPayload($rental->fresh(['apartment', 'tenant'])),
+                'payment' => $payment->fresh(['approver']),
+            ],
+        ]);
+    }
+
+    public function processPayment(Request $request, string $uuid): JsonResponse
+    {
+        $actor = $request->user();
+        if (!$actor || !$actor->can('rental_payments.process')) {
+            return response()->json([
+                'message' => 'Only finance users can process rental payments.',
+            ], 403);
+        }
+
+        $payment = RentalPayment::query()
+            ->with(['rental'])
+            ->where('uuid', $uuid)
+            ->firstOrFail();
+
+        $rental = $payment->rental;
+        if (!$rental) {
+            return response()->json([
+                'message' => 'Rental contract not found for this bill.',
+            ], 404);
+        }
+
+        if (in_array($rental->status, ['completed', 'terminated', 'defaulted', 'cancelled'], true)) {
+            return response()->json([
+                'message' => 'Closed rental cannot accept payment processing.',
+            ], 422);
+        }
+
+        if (!in_array((string) $payment->status, ['approved_for_payment', 'partial'], true)) {
+            return response()->json([
+                'message' => 'Bill approval is required before payment processing.',
+            ], 422);
+        }
+
         $data = $request->validate([
             'amount' => ['required', 'numeric', 'gt:0'],
             'payment_date' => ['nullable', 'date'],
@@ -703,7 +804,7 @@ class ApartmentRentalController extends Controller
         });
 
         return response()->json([
-            'message' => 'Finance approved payment successfully.',
+            'message' => 'Rental payment processed successfully.',
             'data' => [
                 'rental' => $this->rentalPayload($rental->fresh(['apartment', 'tenant'])),
                 'payment' => $payment->fresh(['approver']),
@@ -995,4 +1096,3 @@ class ApartmentRentalController extends Controller
         ];
     }
 }
-

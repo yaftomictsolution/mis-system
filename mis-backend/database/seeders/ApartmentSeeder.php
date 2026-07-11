@@ -12,13 +12,10 @@ class ApartmentSeeder extends Seeder
     {
         DB::table('apartments')->insert([
             'uuid' => Str::uuid(),
-
             // آي دی آپارتمان
             'apartment_code' => 'G-101',
-
             // residential | commercial
             'usage_type' => 'residential',
-
             'block_number' => 'B1',
             'unit_number' => '101',
             'floor_number' => '1',

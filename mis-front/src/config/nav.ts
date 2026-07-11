@@ -66,11 +66,41 @@ export const NAV_ITEMS = [
       { icon: FolderKanban, label: 'Projects', permission: ["projects.view", "inventory.request"], path: '/projects' },
       { icon: BriefcaseBusiness, label: 'Project Contracts', permission: ["projects.view", "accounts.view"], path: '/project-contracts' },
       { icon: Boxes, label: 'Master Data', permission: ["inventory_master.view", "inventory.request"], path: '/inventories' },
-      { icon: Boxes, label: 'Warehouse Stock', permission: ["warehouse_stock.view", "inventory.request"], path: '/warehouse-stock' },
-      { icon: ClipboardList, label: 'Material Requests', permission: ["material_requests.view", "inventory.request"], path: '/inventory-requests' },
-      { icon: ShoppingCart, label: 'Purchase Requests', permission: ["purchase_requests.view", "inventory.request", "purchase_requests.finance", "purchase_requests.receive"], path: '/purchase-requests' },
-      { icon: PackageCheck, label: 'Asset Requests', permission: ["asset_requests.view", "inventory.request"], path: '/asset-requests' },
-      { icon: ArrowLeftRight, label: 'Movement History', permission: ["stock_movements.view", "inventory.request"], path: '/inventory-movements' },
+      {
+        icon: Boxes,
+        label: 'Warehouse Stock',
+        permission: ["warehouse_stock.view", "inventory.request", "inventory.issue"],
+        role: ["Admin", "Storekeeper", "Warehouse Manager", "WarehouseManager"],
+        path: '/warehouse-stock'
+      },
+      {
+        icon: ClipboardList,
+        label: 'Material Requests',
+        permission: ["material_requests.view", "inventory.request", "inventory.issue", "material_requests.issue", "inventory.approve", "material_requests.approve"],
+        role: ["Admin", "ProjectManager", "Storekeeper", "Warehouse Manager", "WarehouseManager"],
+        path: '/inventory-requests'
+      },
+      {
+        icon: ShoppingCart,
+        label: 'Purchase Requests',
+        permission: ["purchase_requests.view", "purchase_requests.create", "inventory.request", "inventory.approve", "purchase_requests.approve", "purchase_requests.finance", "inventory.issue", "purchase_requests.receive"],
+        role: ["Admin", "Storekeeper", "Warehouse Manager", "WarehouseManager", "Accountant", "Finance", "FinanceManager", "Finance Manager"],
+        path: '/purchase-requests'
+      },
+      {
+        icon: PackageCheck,
+        label: 'Asset Requests',
+        permission: ["asset_requests.view", "inventory.request", "inventory.issue", "asset_requests.issue", "inventory.approve", "asset_requests.approve"],
+        role: ["Admin", "ProjectManager", "Storekeeper", "Warehouse Manager", "WarehouseManager"],
+        path: '/asset-requests'
+      },
+      {
+        icon: ArrowLeftRight,
+        label: 'Movement History',
+        permission: ["stock_movements.view", "inventory.request", "inventory.issue"],
+        role: ["Admin", "Storekeeper", "Warehouse Manager", "WarehouseManager", "ProjectManager"],
+        path: '/inventory-movements'
+      },
     ],
   },
 

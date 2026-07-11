@@ -73,6 +73,8 @@ type PurchaseRequestSyncEntity =
   | "vendors"
   | "projects";
 
+type PurchaseRequestItem = NonNullable<PurchaseRequestRow["items"]>[number];
+
 type SyncCompleteDetail = { syncedAny?: boolean; cleaned?: boolean; entities?: string[] };
 type AssetPurchaseSource = "existing" | "new";
 type PurchaseRequestFormItemState = {
@@ -178,6 +180,27 @@ function findMatchingCompanyAssets(
 
 function qty(value: number): string {
   return new Intl.NumberFormat("en-US", { maximumFractionDigits: 2 }).format(Number(value || 0));
+}
+
+function purchaseItemName(item: PurchaseRequestItem): string {
+  if (item.item_kind === "asset") {
+    const code = String(item.company_asset_code ?? "").trim();
+    const name = String(item.asset_name ?? "").trim() || "Asset";
+    return code ? `${name} (${code})` : name;
+  }
+
+  return String(item.material_name ?? "").trim() || "Material";
+}
+
+function normalizePurchaseStatus(status: string | null | undefined): string {
+  const normalized = String(status ?? "").trim().toLowerCase();
+  if (normalized === "pending" || normalized === "pending_admin_approval" || normalized === "pending admin approval") {
+    return "pending_admin_approval";
+  }
+  if (normalized === "received") {
+    return "completed";
+  }
+  return normalized;
 }
 
 function buildSupplierReferenceCount(materials: MaterialRow[], companyAssets: CompanyAssetRow[]): number {
@@ -343,6 +366,39 @@ function lineTotal(quantity: number, unitPrice?: number | null): number {
   return Number((quantity * Number(unitPrice || 0)).toFixed(2));
 }
 
+function purchaseEstimatedTotal(row: PurchaseRequestRow): number {
+  const storedTotal = Number(row.estimated_grand_total ?? 0);
+  if (storedTotal > 0) return storedTotal;
+
+  return Number(
+    (row.items ?? [])
+      .reduce((sum, item) => {
+        const storedLineTotal = Number(item.estimated_line_total ?? 0);
+        if (storedLineTotal > 0) return sum + storedLineTotal;
+        return sum + lineTotal(Number(item.quantity_requested ?? 0), Number(item.estimated_unit_price ?? 0));
+      }, 0)
+      .toFixed(2)
+  );
+}
+
+function purchaseApprovedTotal(row: PurchaseRequestRow): number {
+  const storedTotal = Number(row.approved_grand_total ?? 0);
+  if (storedTotal > 0) return storedTotal;
+
+  const computed = (row.items ?? []).reduce((sum, item) => {
+    const requestedQty = Number(item.quantity_requested ?? 0);
+    const approvedQty = Number(item.quantity_approved ?? 0);
+    const pricedQty = approvedQty > 0 ? approvedQty : requestedQty;
+    const computedLineTotal = lineTotal(pricedQty, Number(item.estimated_unit_price ?? 0));
+
+    if (computedLineTotal > 0) return sum + computedLineTotal;
+    if (pricedQty === requestedQty) return sum + Number(item.estimated_line_total ?? 0);
+    return sum;
+  }, 0);
+
+  return Number((computed || purchaseEstimatedTotal(row)).toFixed(2));
+}
+
 function toDateLabel(value?: number | null): string {
   if (!value || !Number.isFinite(value)) return "-";
   return new Date(value).toLocaleDateString();
@@ -449,12 +505,13 @@ function createReceiveForm(row: PurchaseRequestRow, materials: MaterialRow[], co
 }
 
 function statusBadge(status: string) {
-  if (status === "pending_admin_approval") return <Badge color="amber">waiting approval</Badge>;
-  if (status === "approved") return <Badge color="blue">approved</Badge>;
-  if (status === "paid") return <Badge color="purple">paid</Badge>;
-  if (status === "partial_received") return <Badge color="amber">partial received</Badge>;
-  if (status === "completed") return <Badge color="emerald">completed</Badge>;
-  if (status === "rejected") return <Badge color="red">rejected</Badge>;
+  const normalized = normalizePurchaseStatus(status);
+  if (normalized === "pending_admin_approval") return <Badge color="amber">waiting approval</Badge>;
+  if (normalized === "approved") return <Badge color="blue">approved</Badge>;
+  if (normalized === "paid") return <Badge color="purple">paid</Badge>;
+  if (normalized === "partial_received") return <Badge color="amber">partial received</Badge>;
+  if (normalized === "completed") return <Badge color="emerald">completed</Badge>;
+  if (normalized === "rejected") return <Badge color="red">rejected</Badge>;
   return <Badge color="slate">{status || "draft"}</Badge>;
 }
 
@@ -494,8 +551,11 @@ export default function PurchaseRequestsPage() {
   const existingStockLookupWarehouseRef = useRef<string | null>(null);
 
   const canCreate = useMemo(
-    () => hasAnyRole(roles, ["Admin", "Storekeeper"]),
-    [roles]
+    () =>
+      hasAnyRole(roles, ["Admin", "Storekeeper", "Warehouse Manager", "WarehouseManager"]) ||
+      permissions.includes("purchase_requests.create") ||
+      permissions.includes("inventory.issue"),
+    [permissions, roles]
   );
   const canApprove = useMemo(
     () => hasAnyRole(roles, "Admin") || permissions.includes("inventory.approve") || permissions.includes("purchase_requests.approve"),
@@ -808,11 +868,14 @@ export default function PurchaseRequestsPage() {
 
   const summary = useMemo(
     () => ({
-      pending: rows.filter((row) => row.status === "pending_admin_approval").length,
-      approved: rows.filter((row) => row.status === "approved").length,
-      paid: rows.filter((row) => row.status === "paid").length,
-      receiveReady: rows.filter((row) => row.status === "paid" || row.status === "partial_received").length,
-      completed: rows.filter((row) => row.status === "completed").length,
+      pending: rows.filter((row) => normalizePurchaseStatus(row.status) === "pending_admin_approval").length,
+      approved: rows.filter((row) => normalizePurchaseStatus(row.status) === "approved").length,
+      paid: rows.filter((row) => normalizePurchaseStatus(row.status) === "paid").length,
+      receiveReady: rows.filter((row) => {
+        const status = normalizePurchaseStatus(row.status);
+        return status === "paid" || status === "partial_received";
+      }).length,
+      completed: rows.filter((row) => normalizePurchaseStatus(row.status) === "completed").length,
     }),
     [rows]
   );
@@ -834,16 +897,19 @@ export default function PurchaseRequestsPage() {
 
   const filteredTableRows = useMemo(() => {
     if (activeQueue === "waiting-approval") {
-      return tableRows.filter((row) => row.status === "pending_admin_approval");
+      return tableRows.filter((row) => normalizePurchaseStatus(row.status) === "pending_admin_approval");
     }
     if (activeQueue === "finance-payment") {
-      return tableRows.filter((row) => row.status === "approved");
+      return tableRows.filter((row) => normalizePurchaseStatus(row.status) === "approved");
     }
     if (activeQueue === "receive-ready") {
-      return tableRows.filter((row) => row.status === "paid" || row.status === "partial_received");
+      return tableRows.filter((row) => {
+        const status = normalizePurchaseStatus(row.status);
+        return status === "paid" || status === "partial_received";
+      });
     }
     if (activeQueue === "completed") {
-      return tableRows.filter((row) => row.status === "completed");
+      return tableRows.filter((row) => normalizePurchaseStatus(row.status) === "completed");
     }
     return tableRows;
   }, [activeQueue, tableRows]);
@@ -940,10 +1006,11 @@ export default function PurchaseRequestsPage() {
   }, []);
 
   const openFinance = useCallback((row: PurchaseRequestRow) => {
+    const approvedTotal = purchaseApprovedTotal(row);
     setFinanceTarget(row);
     setFinanceForm({
       account_id: row.payment_account_id ? String(row.payment_account_id) : "",
-      payment_amount: String(row.approved_grand_total ?? row.estimated_grand_total ?? 0),
+      payment_amount: String(approvedTotal),
       payment_date: today(),
       notes: row.payment_notes || "",
     });
@@ -1164,13 +1231,7 @@ export default function PurchaseRequestsPage() {
         key: "estimated_total",
         label: "Estimated",
         render: (item) => {
-          const total = Number(
-            item.estimated_grand_total ??
-              (item.items ?? []).reduce(
-                (sum, row) => sum + Number(row.estimated_line_total ?? lineTotal(Number(row.quantity_requested ?? 0), Number(row.estimated_unit_price ?? 0))),
-                0
-              )
-          );
+          const total = purchaseEstimatedTotal(item);
           return total > 0 ? money(total) : "-";
         },
       },
@@ -1179,60 +1240,67 @@ export default function PurchaseRequestsPage() {
       {
         key: "workflow",
         label: "Workflow",
-        render: (item) => (
-          <div className="flex flex-wrap justify-end gap-2">
-            {canCreate && item.can_edit && (
-              <>
-                <button type="button" onClick={() => openEdit(item)} className={`${actionBtn} border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100`}>
-                  Edit
+        render: (item) => {
+          const status = normalizePurchaseStatus(item.status);
+
+          return (
+            <div className="flex flex-wrap justify-end gap-2">
+              {canCreate && item.can_edit && (
+                <>
+                  <button type="button" onClick={() => openEdit(item)} className={`${actionBtn} border border-amber-200 bg-amber-50 text-amber-700 hover:bg-amber-100`}>
+                    Edit
+                  </button>
+                </>
+              )}
+              {canCreate && item.can_delete && (
+                <>
+                  <button type="button" onClick={() => setPendingDelete(item)} className={`${actionBtn} border border-red-200 bg-red-50 text-red-700 hover:bg-red-100`}>
+                    Delete
+                  </button>
+                </>
+              )}
+              {canApprove && status === "pending_admin_approval" && (
+                <>
+                  <button type="button" onClick={() => { void handleApprove(item); }} className={`${actionBtn} border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100`}>
+                    Approve
+                  </button>
+                  <button type="button" onClick={() => { void handleReject(item); }} className={`${actionBtn} border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200`}>
+                    Reject
+                  </button>
+                </>
+              )}
+              {canFinance && status === "approved" && (
+                <button type="button" onClick={() => openFinance(item)} className={`${actionBtn} border border-violet-200 bg-violet-50 text-violet-700 hover:bg-violet-100`}>
+                  Process Payment
                 </button>
-              </>
-            )}
-            {canCreate && item.can_delete && (
-              <>
-                <button type="button" onClick={() => setPendingDelete(item)} className={`${actionBtn} border border-red-200 bg-red-50 text-red-700 hover:bg-red-100`}>
-                  Delete
+              )}
+              {item.payment_slip_no && (
+                <button
+                  type="button"
+                  onClick={() => window.open(`/print/purchase-requests/${item.uuid}/payment-slip`, "_blank", "noopener,noreferrer")}
+                  className={`${actionBtn} border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#12121a] dark:text-slate-200 dark:hover:bg-[#1a1a2e]`}
+                >
+                  Print Slip
                 </button>
-              </>
-            )}
-            {canApprove && item.status === "pending_admin_approval" && (
-              <>
-                <button type="button" onClick={() => { void handleApprove(item); }} className={`${actionBtn} border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100`}>
-                  Approve
+              )}
+              {canReceive && (status === "paid" || status === "partial_received") && (
+                <button type="button" onClick={() => openReceive(item)} className={`${actionBtn} border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100`}>
+                  Receive
                 </button>
-                <button type="button" onClick={() => { void handleReject(item); }} className={`${actionBtn} border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200`}>
-                  Reject
-                </button>
-              </>
-            )}
-            {canFinance && item.status === "approved" && (
-              <button type="button" onClick={() => openFinance(item)} className={`${actionBtn} border border-violet-200 bg-violet-50 text-violet-700 hover:bg-violet-100`}>
-                Process Payment
-              </button>
-            )}
-            {item.payment_slip_no && (
-              <button
-                type="button"
-                onClick={() => window.open(`/print/purchase-requests/${item.uuid}/payment-slip`, "_blank", "noopener,noreferrer")}
-                className={`${actionBtn} border border-slate-200 bg-white text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:bg-[#12121a] dark:text-slate-200 dark:hover:bg-[#1a1a2e]`}
-              >
-                Print Slip
-              </button>
-            )}
-            {canReceive && (item.status === "paid" || item.status === "partial_received") && (
-              <button type="button" onClick={() => openReceive(item)} className={`${actionBtn} border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100`}>
-                Receive
-              </button>
-            )}
-          </div>
-        ),
+              )}
+            </div>
+          );
+        },
       },
     ],
     [canApprove, canCreate, canFinance, canReceive, handleApprove, handleReject, openEdit, openFinance, openReceive]
   );
 
   return (
-    <RequirePermission permission={["purchase_requests.view", "inventory.request", "purchase_requests.finance", "purchase_requests.receive"]}>
+    <RequirePermission
+      permission={["purchase_requests.view", "purchase_requests.create", "inventory.request", "inventory.approve", "purchase_requests.approve", "purchase_requests.finance", "inventory.issue", "purchase_requests.receive"]}
+      role={["Admin", "Storekeeper", "Warehouse Manager", "WarehouseManager", "Accountant", "Finance", "FinanceManager", "Finance Manager"]}
+    >
       <div className="mx-auto max-w-[1600px] p-6 lg:p-8">
         <PageHeader title="Purchase Requests" subtitle="Storekeeper submits, admin approves, finance pays from a company account, then warehouse or accountant receives the stock.">
           <div className="flex flex-wrap gap-2">
@@ -1310,10 +1378,11 @@ export default function PurchaseRequestsPage() {
             columns={columns}
             data={filteredTableRows}
             loading={loading}
-            searchKeys={["request_no", "request_type", "requested_by_label", "source_label", "warehouse_name", "vendor_label", "project_label", "status", "search_materials", "purchase_receipt_no", "payment_slip_no"]}
+            searchKeys={["request_no", "request_type", "requested_by_label", "source_label", "warehouse_name", "vendor_label", "project_label", "status", "search_materials", "purchase_receipt_no", "payment_slip_no", "notes"]}
             pageSize={TABLE_PAGE_SIZE}
             expandableRows
             compact
+            noHorizontalScroll
             renderExpandedRow={(row) => (
               <div className="space-y-4">
                 <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
@@ -1361,7 +1430,7 @@ export default function PurchaseRequestsPage() {
                 <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-4">
                   <div>
                     <div className="text-xs uppercase tracking-wide text-slate-500">Approved Total</div>
-                    <div className="mt-1 font-medium text-slate-900 dark:text-white">{money(row.approved_grand_total ?? row.estimated_grand_total ?? 0)}</div>
+                    <div className="mt-1 font-medium text-slate-900 dark:text-white">{money(purchaseApprovedTotal(row))}</div>
                   </div>
                   <div>
                     <div className="text-xs uppercase tracking-wide text-slate-500">Payment Slip</div>
@@ -1387,11 +1456,32 @@ export default function PurchaseRequestsPage() {
                   </div>
                 )}
 
-                <div className="overflow-x-auto rounded-lg border border-slate-200 dark:border-[#2a2a3e]">
-                  <table className="w-full text-left text-sm">
+                <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-4 dark:border-amber-500/20 dark:bg-amber-500/10">
+                  <div className="text-xs font-semibold uppercase tracking-wide text-amber-700 dark:text-amber-300">What is requested?</div>
+                  <div className="mt-3 grid gap-3 md:grid-cols-2">
+                    {(row.items ?? []).map((item) => (
+                      <div key={`summary-${item.uuid}`} className="rounded-lg border border-white/80 bg-white px-4 py-3 shadow-sm dark:border-amber-500/10 dark:bg-[#12121a]">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <Badge color={item.item_kind === "asset" ? "blue" : "emerald"}>{item.item_kind || row.request_type}</Badge>
+                          {item.asset_type && <span className="text-xs font-semibold uppercase tracking-wide text-slate-500">{item.asset_type}</span>}
+                        </div>
+                        <div className="mt-2 text-base font-semibold text-slate-900 dark:text-white">{purchaseItemName(item)}</div>
+                        <div className="mt-1 text-sm text-slate-600 dark:text-slate-300">
+                          Requested {qty(Number(item.quantity_requested ?? 0))} {item.unit || "unit"}
+                          {item.estimated_unit_price != null ? ` at ${money(item.estimated_unit_price)} each` : ""}
+                          {item.estimated_line_total != null ? ` = ${money(item.estimated_line_total)}` : ""}
+                        </div>
+                        {item.notes && <div className="mt-2 rounded-md bg-slate-50 px-3 py-2 text-xs text-slate-600 dark:bg-[#0a0a0f] dark:text-slate-300">{item.notes}</div>}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="rounded-lg border border-slate-200 dark:border-[#2a2a3e]">
+                  <table className="w-full table-fixed text-left text-sm">
                     <thead className="bg-slate-50 text-xs uppercase tracking-wide text-slate-500 dark:bg-[#0a0a0f] dark:text-slate-400">
                       <tr>
-                        <th className="px-4 py-3">Item</th>
+                        <th className="w-[22%] px-4 py-3">Item</th>
                         <th className="px-4 py-3">Kind</th>
                         <th className="px-4 py-3">Unit</th>
                         <th className="px-4 py-3">Requested</th>
@@ -1409,23 +1499,21 @@ export default function PurchaseRequestsPage() {
                         const remaining = Math.max(0, Number(item.quantity_approved ?? item.quantity_requested ?? 0) - Number(item.quantity_received ?? 0));
                         return (
                           <tr key={item.uuid} className="border-t border-slate-200 dark:border-[#2a2a3e]">
-                            <td className="px-4 py-3 font-medium text-slate-900 dark:text-white">
-                              {item.item_kind === "asset"
-                                ? item.company_asset_code
-                                  ? `${item.asset_name || "Asset"} (${item.company_asset_code})`
-                                  : item.asset_name || "Asset"
-                                : item.material_name || "Material"}
+                            <td className="break-words px-4 py-3 font-medium text-slate-900 dark:text-white">
+                              {purchaseItemName(item)}
+                              {item.asset_type && <div className="mt-1 text-xs font-normal text-slate-500">Type: {item.asset_type}</div>}
+                              {item.notes && <div className="mt-1 text-xs font-normal text-slate-500">Note: {item.notes}</div>}
                             </td>
-                            <td className="px-4 py-3 text-slate-700 capitalize dark:text-slate-300">{item.item_kind || row.request_type}</td>
-                            <td className="px-4 py-3 text-slate-700 dark:text-slate-300">{item.unit}</td>
-                            <td className="px-4 py-3 text-slate-700 dark:text-slate-300">{qty(item.quantity_requested)}</td>
-                            <td className="px-4 py-3 text-slate-700 dark:text-slate-300">{qty(item.quantity_approved)}</td>
-                            <td className="px-4 py-3 text-slate-700 dark:text-slate-300">{qty(item.quantity_received)}</td>
-                            <td className="px-4 py-3 text-slate-700 dark:text-slate-300">{qty(remaining)}</td>
-                            <td className="px-4 py-3 text-slate-700 dark:text-slate-300">{item.estimated_unit_price != null ? money(item.estimated_unit_price) : "-"}</td>
-                            <td className="px-4 py-3 text-slate-700 dark:text-slate-300">{item.estimated_line_total != null ? money(item.estimated_line_total) : "-"}</td>
-                            <td className="px-4 py-3 text-slate-700 dark:text-slate-300">{item.actual_unit_price != null ? money(item.actual_unit_price) : "-"}</td>
-                            <td className="px-4 py-3 text-slate-700 dark:text-slate-300">{item.actual_line_total != null ? money(item.actual_line_total) : "-"}</td>
+                            <td className="break-words px-4 py-3 text-slate-700 capitalize dark:text-slate-300">{item.item_kind || row.request_type}</td>
+                            <td className="break-words px-4 py-3 text-slate-700 dark:text-slate-300">{item.unit}</td>
+                            <td className="break-words px-4 py-3 text-slate-700 dark:text-slate-300">{qty(item.quantity_requested)}</td>
+                            <td className="break-words px-4 py-3 text-slate-700 dark:text-slate-300">{qty(item.quantity_approved)}</td>
+                            <td className="break-words px-4 py-3 text-slate-700 dark:text-slate-300">{qty(item.quantity_received)}</td>
+                            <td className="break-words px-4 py-3 text-slate-700 dark:text-slate-300">{qty(remaining)}</td>
+                            <td className="break-words px-4 py-3 text-slate-700 dark:text-slate-300">{item.estimated_unit_price != null ? money(item.estimated_unit_price) : "-"}</td>
+                            <td className="break-words px-4 py-3 text-slate-700 dark:text-slate-300">{item.estimated_line_total != null ? money(item.estimated_line_total) : "-"}</td>
+                            <td className="break-words px-4 py-3 text-slate-700 dark:text-slate-300">{item.actual_unit_price != null ? money(item.actual_unit_price) : "-"}</td>
+                            <td className="break-words px-4 py-3 text-slate-700 dark:text-slate-300">{item.actual_line_total != null ? money(item.actual_line_total) : "-"}</td>
                           </tr>
                         );
                       })}
@@ -1871,7 +1959,7 @@ export default function PurchaseRequestsPage() {
           {financeTarget && (
             <div className="rounded-xl border border-violet-200 bg-violet-50 px-4 py-3 text-sm text-violet-900 dark:border-violet-500/30 dark:bg-violet-500/10 dark:text-violet-100">
               <div className="font-semibold">Finance payment is required before warehouse can receive items.</div>
-              <div className="mt-1">Approved total: {money(financeTarget.approved_grand_total ?? financeTarget.estimated_grand_total ?? 0)}</div>
+              <div className="mt-1">Approved total: {money(purchaseApprovedTotal(financeTarget))}</div>
             </div>
           )}
           <div className="grid grid-cols-1 gap-3 md:grid-cols-2">

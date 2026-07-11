@@ -125,15 +125,16 @@ function lsNum(key: string): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function getStoredAuthUser(): { id?: number; full_name?: string; name?: string } | null {
+function getStoredAuthUser(): { id?: number; full_name?: string; name?: string; email?: string } | null {
   const raw = lsGet("user");
   if (!raw) return null;
   try {
-    const parsed = JSON.parse(raw) as { id?: unknown; full_name?: unknown; name?: unknown };
+    const parsed = JSON.parse(raw) as { id?: unknown; full_name?: unknown; name?: unknown; email?: unknown };
     return {
       id: Number(parsed.id),
       full_name: typeof parsed.full_name === "string" ? parsed.full_name : undefined,
       name: typeof parsed.name === "string" ? parsed.name : undefined,
+      email: typeof parsed.email === "string" ? parsed.email : undefined,
     };
   } catch {
     return null;
@@ -353,6 +354,7 @@ async function decoratePurchaseRequest(row: PurchaseRequestRow): Promise<Purchas
     requested_by_employee_uuid: row.requested_by_employee_uuid ?? employee?.uuid ?? null,
     requested_by_employee_name: row.requested_by_employee_name ?? buildEmployeeName(employee),
     requested_by_name: row.requested_by_name ?? row.requested_by_user_name ?? row.requested_by_employee_name ?? buildEmployeeName(employee),
+    requested_by_employee_email: row.requested_by_employee_email ?? employee?.email ?? null,
     project_uuid: row.project_uuid ?? project?.uuid ?? null,
     project_name: row.project_name ?? project?.name ?? null,
     items,
@@ -428,6 +430,7 @@ function sanitizePurchaseRequest(input: unknown): PurchaseRequestRow {
     requested_by_name: trimOrNull(record.requested_by_name, 255),
     requested_by_employee_id: toNullableId(record.requested_by_employee_id),
     requested_by_employee_uuid: trimOrNull(record.requested_by_employee_uuid, 100),
+    requested_by_employee_email: trimOrNull(record.requested_by_employee_email, 255),
     requested_by_employee_name: trimOrNull(record.requested_by_employee_name, 255),
     status: trimText(record.status, 50) || "pending_admin_approval",
     approved_by_user_id: toNullableId(record.approved_by_user_id),
@@ -790,6 +793,7 @@ export async function purchaseRequestCreate(input: PurchaseRequestInput): Promis
       requested_by_user_id: Number.isFinite(Number(authUser?.id)) ? Number(authUser?.id) : null,
       requested_by_user_name: authUser?.full_name || authUser?.name || null,
       requested_by_name: authUser?.full_name || authUser?.name || null,
+      requested_by_employee_email: authUser?.email || null,
       status: "pending_admin_approval",
       requested_at: Date.now(),
       created_at: Date.now(),

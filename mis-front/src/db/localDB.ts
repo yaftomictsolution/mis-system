@@ -770,6 +770,7 @@ export type MaterialRequestRow = {
   requested_by_name?: string | null;
   requested_by_employee_id?: number | null;
   requested_by_employee_uuid?: string | null;
+  requested_by_employee_email?: string | null;
   requested_by_employee_name?: string | null;
   status: string;
   approved_by_user_id?: number | null;
@@ -838,6 +839,7 @@ export type PurchaseRequestRow = {
   requested_by_name?: string | null;
   requested_by_employee_id?: number | null;
   requested_by_employee_uuid?: string | null;
+  requested_by_employee_email?: string | null;
   requested_by_employee_name?: string | null;
   status: string;
   approved_by_user_id?: number | null;
@@ -889,6 +891,7 @@ export type AssetRequestRow = {
   requested_by_name?: string | null;
   requested_by_employee_id?: number | null;
   requested_by_employee_uuid?: string | null;
+  requested_by_employee_email?: string | null;
   requested_by_employee_name?: string | null;
   requested_asset_id?: number | null;
   requested_asset_uuid?: string | null;

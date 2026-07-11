@@ -83,6 +83,10 @@ function toDateLabel(value?: number | null): string {
   return new Date(value).toLocaleDateString();
 }
 
+function normalizeEmail(value?: string | null): string {
+  return String(value ?? "").trim().toLowerCase();
+}
+
 function createEmptyForm(): AssetRequestFormState {
   return {
     project_id: "",
@@ -151,6 +155,7 @@ export default function AssetRequestsPage() {
   const searchParams = useSearchParams();
   const permissions = useSelector((state: RootState) => state.auth.user?.permissions ?? []);
   const roles = useSelector((state: RootState) => state.auth.user?.roles ?? []);
+  const currentUserEmail = useSelector((state: RootState) => state.auth.user?.email ?? "");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [rows, setRows] = useState<AssetRequestRow[]>([]);
@@ -179,20 +184,45 @@ export default function AssetRequestsPage() {
   const [rejectReason, setRejectReason] = useState("");
 
   const canCreate = useMemo(
-    () => hasAnyRole(roles, ["Admin", "ProjectManager"]),
-    [roles]
+    () =>
+      hasAnyRole(roles, ["Admin", "ProjectManager"]) ||
+      permissions.includes("inventory.request") ||
+      permissions.includes("asset_requests.create"),
+    [permissions, roles]
   );
   const canApprove = useMemo(
-    () => hasAnyRole(roles, "Admin") || permissions.includes("inventory.approve"),
+    () => hasAnyRole(roles, "Admin") || permissions.includes("inventory.approve") || permissions.includes("asset_requests.approve"),
     [permissions, roles]
   );
   const canIssue = useMemo(
-    () => hasAnyRole(roles, ["Admin", "Storekeeper"]) || permissions.includes("inventory.issue"),
+    () => hasAnyRole(roles, ["Admin", "Storekeeper"]) || permissions.includes("inventory.issue") || permissions.includes("asset_requests.issue"),
     [permissions, roles]
   );
   const canReturn = useMemo(
-    () => hasAnyRole(roles, "ProjectManager"),
-    [roles]
+    () =>
+      hasAnyRole(roles, ["Admin", "Storekeeper", "ProjectManager"]) ||
+      permissions.includes("inventory.issue") ||
+      permissions.includes("asset_requests.issue") ||
+      permissions.includes("inventory.request"),
+    [permissions, roles]
+  );
+  const canReturnAny = useMemo(
+    () =>
+      hasAnyRole(roles, ["Admin", "Storekeeper"]) ||
+      permissions.includes("inventory.issue") ||
+      permissions.includes("asset_requests.issue"),
+    [permissions, roles]
+  );
+  const canReturnOwnProjectManagerAsset = useCallback(
+    (row: AssetRequestRow): boolean =>
+      (hasAnyRole(roles, "ProjectManager") || permissions.includes("inventory.request")) &&
+      normalizeEmail(row.requested_by_employee_email) !== "" &&
+      normalizeEmail(row.requested_by_employee_email) === normalizeEmail(currentUserEmail),
+    [currentUserEmail, permissions, roles]
+  );
+  const canReturnRow = useCallback(
+    (row: AssetRequestRow): boolean => canReturnAny || canReturnOwnProjectManagerAsset(row),
+    [canReturnAny, canReturnOwnProjectManagerAsset]
   );
   const activeQueue = useMemo<AssetRequestQueueFilter>(() => normalizeQueueFilter(searchParams.get("queue")), [searchParams]);
 
@@ -271,8 +301,15 @@ export default function AssetRequestsPage() {
       void refresh({ showLoader: false, showFailureToast: false, entitiesToPull: [] });
     });
 
-    return unsubscribeDocumentTypes;
-  }, [refresh]);
+    const unsubscribeAssetRequests = subscribeAppEvent("asset-requests:changed", () => {
+      void loadLocal();
+    });
+
+    return () => {
+      unsubscribeDocumentTypes();
+      unsubscribeAssetRequests();
+    };
+  }, [refresh, loadLocal]);
 
   const assetOptions = useMemo(
     () =>
@@ -579,14 +616,14 @@ export default function AssetRequestsPage() {
             {canIssue && item.status === "approved" && (
               <button type="button" onClick={() => openAllocate(item)} className={`${actionBtn} border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100`}>{tr("Allocate")}</button>
             )}
-            {canReturn && item.status === "allocated" && (
+            {canReturn && canReturnRow(item) && item.status === "allocated" && (
               <button type="button" onClick={() => openReturn(item)} className={`${actionBtn} border border-purple-200 bg-purple-50 text-purple-700 hover:bg-purple-100`}>{tr("Return")}</button>
             )}
           </div>
         );
       },
     },
-  ], [assetTypeLabelByCode, canApprove, canCreate, canIssue, canReturn, openAllocate, openEdit, openReject, openReturn, tr]);
+  ], [assetTypeLabelByCode, canApprove, canCreate, canIssue, canReturn, canReturnRow, openAllocate, openEdit, openReject, openReturn, tr]);
 
   return (
     <RequirePermission permission={["asset_requests.view", "inventory.request"]}>

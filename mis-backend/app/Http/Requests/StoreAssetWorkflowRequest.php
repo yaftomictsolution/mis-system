@@ -17,7 +17,7 @@ class StoreAssetWorkflowRequest extends FormRequest
         return [
             'uuid' => ['nullable', 'string', 'size:36'],
             'project_id' => ['nullable', 'integer', 'min:1', Rule::exists('projects', 'id')],
-            'requested_by_employee_id' => ['required', 'integer', 'min:1', Rule::exists('employees', 'id')],
+            'requested_by_employee_id' => ['nullable', 'integer', 'min:1', Rule::exists('employees', 'id')],
             'requested_asset_id' => ['nullable', 'integer', 'min:1', Rule::exists('company_assets', 'id')],
             'asset_type' => ['nullable', Rule::in(['vehicle', 'machine', 'tool', 'IT'])],
             'quantity_requested' => ['required', 'numeric', 'min:0.01'],

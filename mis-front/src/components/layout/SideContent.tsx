@@ -38,6 +38,10 @@ export default function SideContent(){
   const groups = NAV_ITEMS.map((group) => ({
       ...group,
       items: group.items.filter((item) => {
+      if (hasAnyRole(roles, "Admin")) {
+        return true;
+      }
+
       const permission = ("permission" in item ? item.permission : undefined) as PermissionRequirement | undefined;
       const role = ("role" in item ? item.role : undefined) as RoleRequirement | undefined;
       const matchesPermission = hasAnyPermission(perms, permission);

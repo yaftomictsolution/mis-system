@@ -44,10 +44,12 @@ use App\Http\Controllers\Api\WarehouseController;
 use App\Http\Controllers\Api\WarehouseMaterialStockController;
 use Illuminate\Support\Facades\Route;
 
+
 Route::post('/auth/login', [AuthController::class, 'login']);
 Route::post('/attendance/bridge/punches', [BiometricAttendanceController::class, 'ingestBridgePunches']);
 
 Route::middleware('auth:sanctum')->group(function () {
+
     Route::get('/auth/me', [AuthController::class, 'me']);
     Route::post('/auth/logout', [AuthController::class, 'logout']);
     Route::put('/auth/profile', [AuthController::class, 'updateProfile']);
@@ -182,6 +184,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::post('/material-requests/{uuid}/approve', [MaterialRequestController::class, 'approve']);
         Route::post('/material-requests/{uuid}/reject', [MaterialRequestController::class, 'reject']);
         Route::post('/material-requests/{uuid}/issue', [MaterialRequestController::class, 'issue']);
+        Route::post('/material-requests/{uuid}/return', [MaterialRequestController::class, 'returnMaterials']);
 
         Route::get('/purchase-requests', [PurchaseRequestController::class, 'index']);
         Route::post('/purchase-requests', [PurchaseRequestController::class, 'store']);
@@ -190,6 +193,7 @@ Route::middleware('auth:sanctum')->group(function () {
         Route::delete('/purchase-requests/{uuid}/force', [PurchaseRequestController::class, 'forceDestroy']);
         Route::post('/purchase-requests/{uuid}/approve', [PurchaseRequestController::class, 'approve']);
         Route::post('/purchase-requests/{uuid}/reject', [PurchaseRequestController::class, 'reject']);
+        Route::post('/purchase-requests/{uuid}/process-payment', [PurchaseRequestController::class, 'processPayment']);
         Route::post('/purchase-requests/{uuid}/receive', [PurchaseRequestController::class, 'receive']);
 
         Route::get('/asset-requests', [AssetRequestController::class, 'index']);
@@ -237,6 +241,8 @@ Route::middleware('auth:sanctum')->group(function () {
 
         Route::get('/rental-payments', [ApartmentRentalController::class, 'paymentsIndex']);
         Route::post('/rental-payments/{uuid}/approve', [ApartmentRentalController::class, 'approvePayment']);
+        Route::post('/rental-payments/{uuid}/reject', [ApartmentRentalController::class, 'rejectPayment']);
+        Route::post('/rental-payments/{uuid}/process', [ApartmentRentalController::class, 'processPayment']);
 
         Route::get('/notifications', [NotificationController::class, 'index']);
         Route::post('/notifications/read-all', [NotificationController::class, 'markAllRead']);

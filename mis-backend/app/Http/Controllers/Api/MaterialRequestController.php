@@ -4,14 +4,18 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\IssueMaterialWorkflowRequest;
+use App\Http\Requests\ReturnMaterialWorkflowRequest;
 use App\Http\Requests\StoreMaterialWorkflowRequest;
+use App\Models\Employee;
 use App\Models\Material;
 use App\Models\MaterialRequest;
 use App\Models\MaterialRequestItem;
 use App\Models\StockMovement;
+use App\Models\User;
 use App\Services\InventoryRequestApprovalAlertService;
 use App\Services\MaterialStockService;
 use App\Support\PermanentDeleteDependencyInspector;
+use App\Support\WorkflowRequesterResolver;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
@@ -146,7 +150,7 @@ class MaterialRequestController extends Controller
         $materialRequest->fill([
             'project_id' => isset($data['project_id']) ? (int) $data['project_id'] : null,
             'warehouse_id' => (int) $data['warehouse_id'],
-            'requested_by_employee_id' => (int) $data['requested_by_employee_id'],
+            'requested_by_employee_id' => $this->resolveRequestedByEmployeeId($data, $request->user(), $materialRequest),
             'status' => 'pending',
             'notes' => isset($data['notes']) ? trim((string) $data['notes']) ?: null : null,
         ]);
@@ -185,7 +189,7 @@ class MaterialRequestController extends Controller
         $materialRequest->fill([
             'project_id' => isset($data['project_id']) ? (int) $data['project_id'] : null,
             'warehouse_id' => (int) $data['warehouse_id'],
-            'requested_by_employee_id' => (int) $data['requested_by_employee_id'],
+            'requested_by_employee_id' => $this->resolveRequestedByEmployeeId($data, $request->user(), $materialRequest),
             'notes' => isset($data['notes']) ? trim((string) $data['notes']) ?: null : null,
         ]);
         $materialRequest->save();
@@ -243,12 +247,20 @@ class MaterialRequestController extends Controller
 
     public function approve(Request $request, string $uuid): JsonResponse
     {
-        if (! $this->isAdmin($request->user())) {
-            return response()->json(['message' => 'Only Admin can approve material requests.'], 403);
+        if (! $this->canApproveMaterial($request->user())) {
+            return response()->json(['message' => 'Only Admin or material approval users can approve material requests.'], 403);
         }
 
-        $materialRequest = MaterialRequest::query()->with('items')->where('uuid', $uuid)->firstOrFail();
-        if ($materialRequest->status !== 'pending') {
+        $materialRequest = MaterialRequest::withTrashed()->with('items')->where('uuid', $uuid)->first();
+        if (! $materialRequest) {
+            return response()->json(['message' => 'Material request not found. This may be an offline-created record that needs to be synced first.'], 404);
+        }
+
+        if ($materialRequest->trashed()) {
+            $materialRequest->restore();
+        }
+
+        if (! in_array($materialRequest->status, ['pending', 'pending_admin_approval'], true)) {
             return response()->json(['message' => 'Only pending material requests can be approved.'], 409);
         }
 
@@ -265,12 +277,18 @@ class MaterialRequestController extends Controller
                     (float) $item->quantity_approved
                 );
             }
-
             $materialRequest->status = 'approved';
             $materialRequest->approved_by_user_id = $request->user()?->id;
             $materialRequest->approved_at = now();
             $materialRequest->save();
         });
+
+        $this->approvalAlerts->notifyStorekeepersForMaterialIssue($materialRequest->fresh([
+            'project',
+            'warehouse',
+            'requestedByEmployee',
+            'approvedByUser',
+        ]));
 
         return response()->json([
             'data' => $this->payload($materialRequest->fresh([
@@ -285,12 +303,12 @@ class MaterialRequestController extends Controller
 
     public function reject(Request $request, string $uuid): JsonResponse
     {
-        if (! $this->isAdmin($request->user())) {
-            return response()->json(['message' => 'Only Admin can reject material requests.'], 403);
+        if (! $this->canApproveMaterial($request->user())) {
+            return response()->json(['message' => 'Only Admin or material approval users can reject material requests.'], 403);
         }
 
         $materialRequest = MaterialRequest::query()->where('uuid', $uuid)->firstOrFail();
-        if ($materialRequest->status !== 'pending') {
+        if (! in_array($materialRequest->status, ['pending', 'pending_admin_approval'], true)) {
             return response()->json(['message' => 'Only pending material requests can be rejected.'], 409);
         }
 
@@ -313,7 +331,7 @@ class MaterialRequestController extends Controller
     public function issue(IssueMaterialWorkflowRequest $request, string $uuid): JsonResponse
     {
         if (! $this->canIssueMaterial($request->user())) {
-            return response()->json(['message' => 'Only Warehouse Manager or Storekeeper can issue approved material requests.'], 403);
+            return response()->json(['message' => 'Only Storekeeper, Warehouse Manager, or material issuers can issue approved material requests.'], 403);
         }
 
         $materialRequest = MaterialRequest::query()->with('items.material')->where('uuid', $uuid)->firstOrFail();
@@ -339,7 +357,7 @@ class MaterialRequestController extends Controller
             }
 
             $material = $item->material;
-            if (! $material instanceof Material) {
+            if (! ($material instanceof Material)) {
                 return response()->json(['message' => 'Requested material was not found.'], 422);
             }
         }
@@ -411,6 +429,111 @@ class MaterialRequestController extends Controller
         ]);
     }
 
+    public function returnMaterials(ReturnMaterialWorkflowRequest $request, string $uuid): JsonResponse
+    {
+        $materialRequest = MaterialRequest::query()
+            ->with(['items.material', 'project.assignedEmployees'])
+            ->where('uuid', $uuid)
+            ->firstOrFail();
+
+        if (! $this->canReturnMaterial($request->user(), $materialRequest)) {
+            return response()->json(['message' => 'Project Managers can return only materials they requested or materials assigned to their project. Storekeepers and material issuers can return any issued material request.'], 403);
+        }
+
+        if (! in_array($materialRequest->status, ['issued', 'partial_issued'], true)) {
+            return response()->json(['message' => 'Only issued material requests can be returned.'], 409);
+        }
+
+        $validated = $request->validated();
+        $requestedItems = collect($validated['items'] ?? []);
+        $returnDate = $request->filled('return_date') ? $request->date('return_date') : now();
+        $returnWarehouseId = (int) $validated['warehouse_id'];
+        $returnedByUserId = $request->user()?->id;
+
+        foreach ($requestedItems as $input) {
+            $item = $materialRequest->items->firstWhere('uuid', (string) ($input['uuid'] ?? ''));
+            if (! $item) {
+                return response()->json(['message' => 'Requested item was not found.'], 422);
+            }
+
+            $returnable = max(0, round((float) $item->quantity_issued - (float) $item->quantity_returned, 2));
+            $quantityReturned = round((float) ($input['quantity_returned'] ?? 0), 2);
+            if ($quantityReturned <= 0 || $quantityReturned > $returnable) {
+                return response()->json(['message' => 'Returned quantity exceeds the issued quantity still on project.'], 422);
+            }
+
+            if (! ($item->material instanceof Material)) {
+                return response()->json(['message' => 'Requested material was not found.'], 422);
+            }
+        }
+
+        DB::transaction(function () use ($materialRequest, $requestedItems, $returnDate, $returnWarehouseId, $returnedByUserId, $validated): void {
+            foreach ($requestedItems as $input) {
+                /** @var MaterialRequestItem|null $item */
+                $item = $materialRequest->items->firstWhere('uuid', (string) ($input['uuid'] ?? ''));
+                if (! $item || ! ($item->material instanceof Material)) {
+                    continue;
+                }
+
+                $quantityReturned = round((float) ($input['quantity_returned'] ?? 0), 2);
+                /** @var Material $material */
+                $material = $item->material;
+
+                $this->materialStocks->returnFromProject(
+                    (int) $material->id,
+                    $returnWarehouseId,
+                    $materialRequest->project_id ? (int) $materialRequest->project_id : null,
+                    $quantityReturned
+                );
+
+                $item->quantity_returned = round((float) $item->quantity_returned + $quantityReturned, 2);
+                $item->save();
+
+                StockMovement::query()->create([
+                    'uuid' => (string) Str::uuid(),
+                    'material_id' => $material->id,
+                    'warehouse_id' => $returnWarehouseId,
+                    'project_id' => $materialRequest->project_id,
+                    'employee_id' => $materialRequest->requested_by_employee_id,
+                    'material_request_item_id' => $item->id,
+                    'quantity' => $quantityReturned,
+                    'movement_type' => 'RETURN',
+                    'reference_type' => 'request_return',
+                    'reference_no' => $materialRequest->issue_receipt_no ?: $materialRequest->request_no,
+                    'approved_by_user_id' => $materialRequest->approved_by_user_id,
+                    'issued_by_user_id' => $returnedByUserId,
+                    'movement_date' => $returnDate,
+                    'notes' => isset($validated['notes']) ? trim((string) $validated['notes']) ?: null : null,
+                ]);
+            }
+
+            $materialRequest->load('items');
+            $hasIssuedQuantity = $materialRequest->items->contains(fn (MaterialRequestItem $item): bool => (float) $item->quantity_issued > 0);
+            $allReturned = $hasIssuedQuantity && $materialRequest->items->every(
+                fn (MaterialRequestItem $item): bool => (float) $item->quantity_issued <= 0 || (float) $item->quantity_returned >= (float) $item->quantity_issued
+            );
+            $allIssued = $materialRequest->items->every(
+                fn (MaterialRequestItem $item): bool => (float) $item->quantity_issued >= (float) $item->quantity_approved
+            );
+
+            $materialRequest->status = $allReturned ? 'returned' : ($allIssued ? 'issued' : 'partial_issued');
+            if (! empty($validated['notes'])) {
+                $materialRequest->notes = trim((string) $validated['notes']) ?: $materialRequest->notes;
+            }
+            $materialRequest->save();
+        });
+
+        return response()->json([
+            'data' => $this->payload($materialRequest->fresh([
+                'warehouse',
+                'requestedByEmployee',
+                'approvedByUser',
+                'issuedByUser',
+                'items.material',
+            ])),
+        ]);
+    }
+
     private function syncItems(MaterialRequest $materialRequest, array $rows): void
     {
         $materialRequest->items()->delete();
@@ -423,6 +546,7 @@ class MaterialRequestController extends Controller
                 'quantity_requested' => round((float) $row['quantity_requested'], 2),
                 'quantity_approved' => 0,
                 'quantity_issued' => 0,
+                'quantity_returned' => 0,
                 'unit' => trim((string) $row['unit']),
                 'notes' => isset($row['notes']) ? trim((string) $row['notes']) ?: null : null,
             ]);
@@ -446,6 +570,7 @@ class MaterialRequestController extends Controller
             'warehouse_name' => $materialRequest->warehouse?->name,
             'requested_by_employee_id' => $materialRequest->requested_by_employee_id,
             'requested_by_employee_uuid' => $materialRequest->requestedByEmployee?->uuid,
+            'requested_by_employee_email' => $materialRequest->requestedByEmployee?->email,
             'requested_by_employee_name' => $employeeName !== '' ? $employeeName : null,
             'status' => $materialRequest->status,
             'approved_by_user_id' => $materialRequest->approved_by_user_id,
@@ -468,6 +593,7 @@ class MaterialRequestController extends Controller
                     'quantity_requested' => (float) $item->quantity_requested,
                     'quantity_approved' => (float) $item->quantity_approved,
                     'quantity_issued' => (float) $item->quantity_issued,
+                    'quantity_returned' => (float) $item->quantity_returned,
                     'notes' => $item->notes,
                 ];
             })->values()->all(),
@@ -482,20 +608,76 @@ class MaterialRequestController extends Controller
         return in_array((string) $status, ['', 'pending'], true);
     }
 
-    private function isAdmin(mixed $user): bool
+    private function canApproveMaterial(?User $user): bool
     {
-        return $user && method_exists($user, 'hasRole') && $user->hasRole('Admin');
-    }
-
-    private function canIssueMaterial(mixed $user): bool
-    {
-        if (! $user || ! method_exists($user, 'hasRole')) {
+        if (! $user) {
             return false;
         }
 
-        return $user->hasRole('Storekeeper')
-            || $user->hasRole('Warehouse Manager')
-            || $user->hasRole('WarehouseManager');
+        return $user->hasRole('Admin')
+            || $user->can('material_requests.approve')
+            || $user->can('inventory.approve');
+    }
+
+    private function canIssueMaterial(?User $user): bool
+    {
+        if (! $user) {
+            return false;
+        }
+
+        return $user->hasAnyRole(['Admin', 'Storekeeper', 'Warehouse Manager', 'WarehouseManager'])
+            || $user->can('material_requests.issue')
+            || $user->can('inventory.issue');
+    }
+
+    private function canReturnMaterial(?User $user, MaterialRequest $materialRequest): bool
+    {
+        if (! $user) {
+            return false;
+        }
+
+        if ($this->canIssueMaterial($user)) {
+            return true;
+        }
+
+        if (! $user->hasRole('ProjectManager') && ! $user->can('inventory.request')) {
+            return false;
+        }
+
+        $employee = $this->employeeForUser($user);
+        if (! $employee) {
+            return false;
+        }
+
+        if ((int) $materialRequest->requested_by_employee_id === (int) $employee->id) {
+            return true;
+        }
+
+        return $materialRequest->project?->assignedEmployees?->contains('id', $employee->id) === true;
+    }
+
+    private function resolveRequestedByEmployeeId(array $data, ?User $user, ?MaterialRequest $materialRequest = null): int
+    {
+        $requestedEmployeeId = ! empty($data['requested_by_employee_id'])
+            ? (int) $data['requested_by_employee_id']
+            : ($materialRequest?->requested_by_employee_id ? (int) $materialRequest->requested_by_employee_id : null);
+
+        return WorkflowRequesterResolver::resolveRequesterEmployeeIdOrCreate(
+            $user,
+            $requestedEmployeeId,
+            null,
+            ! empty($data['project_id']) ? (int) $data['project_id'] : null,
+        );
+    }
+
+    private function employeeForUser(?User $user): ?Employee
+    {
+        $email = trim((string) ($user?->email ?? ''));
+        if ($email === '') {
+            return null;
+        }
+
+        return Employee::withTrashed()->where('email', $email)->first();
     }
 
     private function nextRequestNo(): string

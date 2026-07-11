@@ -148,15 +148,16 @@ function lsNum(key: string): number | null {
   return Number.isFinite(parsed) ? parsed : null;
 }
 
-function getStoredAuthUser(): { id?: number; full_name?: string; name?: string; roles?: string[] } | null {
+function getStoredAuthUser(): { id?: number; full_name?: string; name?: string; email?: string; roles?: string[] } | null {
   const raw = lsGet("user");
   if (!raw) return null;
   try {
-    const parsed = JSON.parse(raw) as { id?: unknown; full_name?: unknown; name?: unknown; roles?: unknown };
+    const parsed = JSON.parse(raw) as { id?: unknown; full_name?: unknown; name?: unknown; email?: unknown; roles?: unknown };
     return {
       id: Number(parsed.id),
       full_name: typeof parsed.full_name === "string" ? parsed.full_name : undefined,
       name: typeof parsed.name === "string" ? parsed.name : undefined,
+      email: typeof parsed.email === "string" ? parsed.email : undefined,
       roles: Array.isArray(parsed.roles) ? parsed.roles.filter((role): role is string => typeof role === "string") : undefined,
     };
   } catch {
@@ -433,6 +434,7 @@ function sanitizeMaterialRequest(input: unknown): MaterialRequestRow {
     requested_by_name: trimOrNull(record.requested_by_name, 255),
     requested_by_employee_id: toNullableId(record.requested_by_employee_id),
     requested_by_employee_uuid: trimOrNull(record.requested_by_employee_uuid, 100),
+    requested_by_employee_email: trimOrNull(record.requested_by_employee_email, 255),
     requested_by_employee_name: trimOrNull(record.requested_by_employee_name, 255),
     status: trimText(record.status, 50) || "pending_admin_approval",
     approved_by_user_id: toNullableId(record.approved_by_user_id),
@@ -473,6 +475,7 @@ function sanitizeAssetRequest(input: unknown): AssetRequestRow {
     requested_by_name: trimOrNull(record.requested_by_name, 255),
     requested_by_employee_id: toNullableId(record.requested_by_employee_id),
     requested_by_employee_uuid: trimOrNull(record.requested_by_employee_uuid, 100),
+    requested_by_employee_email: trimOrNull(record.requested_by_employee_email, 255),
     requested_by_employee_name: trimOrNull(record.requested_by_employee_name, 255),
     requested_asset_id: toNullableId(record.requested_asset_id),
     requested_asset_uuid: trimOrNull(record.requested_asset_uuid, 100),
@@ -898,6 +901,7 @@ export async function materialRequestCreate(input: MaterialRequestInput): Promis
       requested_by_user_id: Number.isFinite(Number(authUser?.id)) ? Number(authUser?.id) : null,
       requested_by_user_name: authUser?.full_name || authUser?.name || null,
       requested_by_name: workflowRequesterLabel,
+      requested_by_employee_email: authUser?.email || null,
       status: "pending_admin_approval",
       requested_at: Date.now(),
       created_at: Date.now(),

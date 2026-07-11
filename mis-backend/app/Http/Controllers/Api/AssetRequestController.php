@@ -9,7 +9,10 @@ use App\Http\Requests\StoreAssetWorkflowRequest;
 use App\Models\AssetAssignment;
 use App\Models\AssetRequest;
 use App\Models\CompanyAsset;
+use App\Models\Employee;
+use App\Models\User;
 use App\Services\InventoryRequestApprovalAlertService;
+use App\Support\WorkflowRequesterResolver;
 use App\Support\PermanentDeleteDependencyInspector;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -149,7 +152,7 @@ class AssetRequestController extends Controller
 
         $assetRequest->fill([
             'project_id' => isset($data['project_id']) ? (int) $data['project_id'] : null,
-            'requested_by_employee_id' => (int) $data['requested_by_employee_id'],
+            'requested_by_employee_id' => $this->resolveRequestedByEmployeeId($data, $request->user(), $assetRequest),
             'requested_asset_id' => isset($data['requested_asset_id']) ? (int) $data['requested_asset_id'] : null,
             'asset_type' => $assetType,
             'quantity_requested' => max(0.01, round((float) ($data['quantity_requested'] ?? 1), 2)),
@@ -193,7 +196,7 @@ class AssetRequestController extends Controller
 
         $assetRequest->fill([
             'project_id' => isset($data['project_id']) ? (int) $data['project_id'] : null,
-            'requested_by_employee_id' => (int) $data['requested_by_employee_id'],
+            'requested_by_employee_id' => $this->resolveRequestedByEmployeeId($data, $request->user(), $assetRequest),
             'requested_asset_id' => isset($data['requested_asset_id']) ? (int) $data['requested_asset_id'] : null,
             'asset_type' => $assetType,
             'quantity_requested' => max(0.01, round((float) ($data['quantity_requested'] ?? $assetRequest->quantity_requested ?? 1), 2)),
@@ -253,15 +256,23 @@ class AssetRequestController extends Controller
 
     public function approve(Request $request, string $uuid): JsonResponse
     {
+        if (! $this->canApproveAsset($request->user())) {
+            return response()->json(['message' => 'Only Admin or asset approvers can approve asset requests.'], 403);
+        }
+
         $assetRequest = AssetRequest::query()->where('uuid', $uuid)->firstOrFail();
         if ($assetRequest->status !== 'pending') {
             return response()->json(['message' => 'Only pending asset requests can be approved.'], 409);
         }
 
         $assetRequest->status = 'approved';
+
         $assetRequest->approved_by_user_id = $request->user()?->id;
         $assetRequest->approved_at = now();
         $assetRequest->save();
+
+        // Notify storekeepers for allocation
+        $this->approvalAlerts->notifyStorekeepersForAssetAllocation($assetRequest);
 
         return response()->json([
             'data' => $this->payload($assetRequest->fresh([
@@ -276,6 +287,10 @@ class AssetRequestController extends Controller
 
     public function reject(Request $request, string $uuid): JsonResponse
     {
+        if (! $this->canApproveAsset($request->user())) {
+            return response()->json(['message' => 'Only Admin or asset approvers can reject asset requests.'], 403);
+        }
+
         $assetRequest = AssetRequest::query()->where('uuid', $uuid)->firstOrFail();
         if ($assetRequest->status !== 'pending') {
             return response()->json(['message' => 'Only pending asset requests can be rejected.'], 409);
@@ -299,6 +314,10 @@ class AssetRequestController extends Controller
 
     public function allocate(AllocateAssetWorkflowRequest $request, string $uuid): JsonResponse
     {
+        if (! $this->canIssueAsset($request->user())) {
+            return response()->json(['message' => 'Only Storekeeper, Warehouse Manager, or asset issuers can allocate approved asset requests.'], 403);
+        }
+
         $assetRequest = AssetRequest::query()->with(['assignments', 'requestedAsset'])->where('uuid', $uuid)->firstOrFail();
         if ($assetRequest->status !== 'approved') {
             return response()->json(['message' => 'Only approved asset requests can be allocated.'], 409);
@@ -349,7 +368,14 @@ class AssetRequestController extends Controller
 
     public function returnAsset(ReturnAssetWorkflowRequest $request, string $uuid): JsonResponse
     {
-        $assetRequest = AssetRequest::query()->with(['assignments.asset'])->where('uuid', $uuid)->firstOrFail();
+        $assetRequest = AssetRequest::query()
+            ->with(['assignments.asset', 'project.assignedEmployees'])
+            ->where('uuid', $uuid)
+            ->firstOrFail();
+        if (! $this->canReturnAsset($request->user(), $assetRequest)) {
+            return response()->json(['message' => 'Project Managers can return only assets they requested or assets assigned to their project. Storekeepers and asset issuers can return any allocated asset request.'], 403);
+        }
+
         if ($assetRequest->status !== 'allocated') {
             return response()->json(['message' => 'Only allocated asset requests can be returned.'], 409);
         }
@@ -424,6 +450,7 @@ class AssetRequestController extends Controller
             'project_id' => $assetRequest->project_id,
             'requested_by_employee_id' => $assetRequest->requested_by_employee_id,
             'requested_by_employee_uuid' => $assetRequest->requestedByEmployee?->uuid,
+            'requested_by_employee_email' => $assetRequest->requestedByEmployee?->email,
             'requested_by_employee_name' => $employeeName !== '' ? $employeeName : null,
             'requested_asset_id' => $assetRequest->requested_asset_id,
             'requested_asset_uuid' => $assetRequest->requestedAsset?->uuid,
@@ -461,6 +488,82 @@ class AssetRequestController extends Controller
     private function isEditable(?string $status): bool
     {
         return in_array((string) $status, ['', 'pending'], true);
+    }
+
+    private function canApproveAsset(?User $user): bool
+    {
+        if (! $user) {
+            return false;
+        }
+
+        return $user->hasRole('Admin') || $user->can('asset_requests.approve') || $user->can('inventory.approve');
+    }
+
+    private function canIssueAsset(?User $user): bool
+    {
+        if (! $user) {
+            return false;
+        }
+
+        return $user->hasAnyRole(['Admin', 'Storekeeper', 'Warehouse Manager', 'WarehouseManager'])
+            || $user->can('asset_requests.issue')
+            || $user->can('inventory.issue');
+    }
+
+    private function canReturnAsset(?User $user, AssetRequest $assetRequest): bool
+    {
+        if (! $user) {
+            return false;
+        }
+
+        if ($this->canIssueAsset($user)) {
+            return true;
+        }
+
+        if (! $user->hasRole('ProjectManager') && ! $user->can('inventory.request')) {
+            return false;
+        }
+
+        $employee = $this->employeeForUser($user);
+
+        if (! $employee) {
+            return false;
+        }
+
+        if ((int) $assetRequest->requested_by_employee_id === (int) $employee->id) {
+            return true;
+        }
+
+        return $assetRequest->project?->assignedEmployees?->contains('id', $employee->id) === true;
+    }
+
+    /**
+     * Asset requests are owned by employees, while authentication is owned by users.
+     * Prefer an explicit employee id, then a matching user email, and fail clearly
+     * instead of silently saving an invalid user id into employee_id.
+     */
+    private function resolveRequestedByEmployeeId(array $data, ?User $user, ?AssetRequest $assetRequest = null): int
+    {
+        $requestedEmployeeId = ! empty($data['requested_by_employee_id'])
+            ? (int) $data['requested_by_employee_id']
+            : ($assetRequest?->requested_by_employee_id ? (int) $assetRequest->requested_by_employee_id : null);
+
+        return WorkflowRequesterResolver::resolveRequesterEmployeeIdOrCreate(
+            $user,
+            $requestedEmployeeId,
+            null,
+            ! empty($data['project_id']) ? (int) $data['project_id'] : null,
+        );
+    }
+
+    private function employeeForUser(?User $user): ?Employee
+    {
+        $email = trim((string) ($user?->email ?? ''));
+        if ($email === '') {
+            return null;
+        }
+
+        return Employee::withTrashed()->where('email', $email)->first();
     }
 
     private function nextRequestNo(): string

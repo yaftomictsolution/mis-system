@@ -5,6 +5,7 @@ namespace App\Http\Controllers\Api;
 use App\Http\Controllers\Controller;
 use App\Models\ProjectContract;
 use App\Models\ProjectContractPayment;
+use App\Models\User;
 use App\Services\ProjectContractService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -195,6 +196,10 @@ class ProjectContractController extends Controller
 
     public function store(Request $request): JsonResponse
     {
+        if (! $this->canManageContracts($request->user())) {
+            return response()->json(['message' => 'Only Admin or contract managers can manage project contracts.'], 403);
+        }
+
         $data = $this->validateContract($request);
         $uuid = trim((string) ($data['uuid'] ?? '')) ?: (string) \Illuminate\Support\Str::uuid();
         $contract = $this->projectContracts->upsertContract($uuid, $data);
@@ -204,14 +209,22 @@ class ProjectContractController extends Controller
 
     public function update(Request $request, string $uuid): JsonResponse
     {
+        if (! $this->canManageContracts($request->user())) {
+            return response()->json(['message' => 'Only Admin or contract managers can manage project contracts.'], 403);
+        }
+
         $data = $this->validateContract($request, $uuid);
         $contract = $this->projectContracts->upsertContract($uuid, $data);
 
         return response()->json(['data' => $this->projectContracts->contractPayload($contract)]);
     }
 
-    public function destroy(string $uuid): JsonResponse
+    public function destroy(Request $request, string $uuid): JsonResponse
     {
+        if (! $this->canManageContracts($request->user())) {
+            return response()->json(['message' => 'Only Admin or contract managers can manage project contracts.'], 403);
+        }
+
         $this->projectContracts->deleteContract($uuid);
 
         return response()->json(['message' => 'Deleted']);
@@ -219,6 +232,10 @@ class ProjectContractController extends Controller
 
     public function storePayment(Request $request, string $uuid): JsonResponse
     {
+        if (! $this->canPostContractPayments($request->user())) {
+            return response()->json(['message' => 'Only Admin or payment approvers can post contractor payments.'], 403);
+        }
+
         $validated = $request->validate([
             'uuid' => ['nullable', 'uuid'],
             'payment_number' => ['nullable', 'string', 'max:80'],
@@ -244,9 +261,31 @@ class ProjectContractController extends Controller
 
     public function voidPayment(Request $request, string $uuid): JsonResponse
     {
+        if (! $this->canPostContractPayments($request->user())) {
+            return response()->json(['message' => 'Only Admin or payment approvers can void contractor payments.'], 403);
+        }
+
         $payment = $this->projectContracts->voidPayment($uuid, (int) ($request->user()?->id ?? 0) ?: null);
 
         return response()->json(['data' => $this->projectContracts->paymentPayload($payment)]);
+    }
+
+    private function canManageContracts(?User $user): bool
+    {
+        if (! $user) {
+            return false;
+        }
+
+        return $user->hasRole('Admin') || $user->can('contracts.manage');
+    }
+
+    private function canPostContractPayments(?User $user): bool
+    {
+        if (! $user) {
+            return false;
+        }
+
+        return $user->hasRole('Admin') || $user->can('payments.approve');
     }
 
     private function validateContract(Request $request, ?string $uuid = null): array

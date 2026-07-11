@@ -21,7 +21,7 @@ class StorePurchaseRequestRequest extends FormRequest
             'project_id' => ['nullable', 'integer', 'min:1', Rule::exists('projects', 'id')],
             'warehouse_id' => ['required', 'integer', 'min:1', Rule::exists('warehouses', 'id')],
             'vendor_id' => ['nullable', 'integer', 'min:1', Rule::exists('vendors', 'id')],
-            'requested_by_employee_id' => ['required', 'integer', 'min:1', Rule::exists('employees', 'id')],
+            'requested_by_employee_id' => ['nullable', 'integer', 'min:1', Rule::exists('employees', 'id')],
             'notes' => ['nullable', 'string', 'max:5000'],
             'items' => ['required', 'array', 'min:1'],
             'items.*.uuid' => ['nullable', 'string', 'size:36'],

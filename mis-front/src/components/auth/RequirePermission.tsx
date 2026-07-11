@@ -24,7 +24,11 @@ export default function RequirePermission({
   const hasRoleRequirement = role != null;
   const allowedByPermission = useMemo(() => hasAnyPermission(perms, permission), [perms, permission]);
   const allowedByRole = useMemo(() => hasAnyRole(roles, role), [role, roles]);
+  const isAdmin = useMemo(() => hasAnyRole(roles, "Admin"), [roles]);
   const allowed = useMemo(() => {
+    if (isAdmin) {
+      return true;
+    }
     if (hasPermissionRequirement && hasRoleRequirement) {
       return allowedByPermission || allowedByRole;
     }
@@ -35,7 +39,7 @@ export default function RequirePermission({
       return allowedByRole;
     }
     return true;
-  }, [allowedByPermission, allowedByRole, hasPermissionRequirement, hasRoleRequirement]);
+  }, [allowedByPermission, allowedByRole, hasPermissionRequirement, hasRoleRequirement, isAdmin]);
   const waitingForUser = Boolean(token) && !user && (status === "loading" || status === "idle");
   const onlineWithOfflineToken = useMemo(
     () => hydrated && typeof navigator !== "undefined" && navigator.onLine && isOfflineSessionToken(token),

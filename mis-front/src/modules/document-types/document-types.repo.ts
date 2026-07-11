@@ -112,7 +112,7 @@ export async function documentTypeOptionsLocal(module: DocumentTypeModuleKey): P
 export async function documentTypesPullToLocal(): Promise<{ pulled: number }> {
   if (!isOnline()) return { pulled: 0 };
 
-  const res = await api.get("/api/document-types", { params: { per_page: 300 } });
+  const res = await api.get("/api/document-types", { params: { per_page: 200 } });
   const root = asObj(res.data);
   const items = Array.isArray(root.data) ? root.data.map(sanitizeDocumentType).filter((row) => row.uuid) : [];
   await db.document_types.clear();

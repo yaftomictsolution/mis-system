@@ -23,6 +23,16 @@ class PurchaseRequest extends Model
         'status',
         'approved_by_user_id',
         'approved_at',
+        'payment_processed_by_user_id',
+        'payment_processed_at',
+        'payment_account_id',
+        'payment_account_transaction_id',
+        'payment_amount',
+        'payment_currency_code',
+        'payment_exchange_rate_snapshot',
+        'payment_account_amount',
+        'payment_slip_no',
+        'payment_notes',
         'received_by_user_id',
         'received_at',
         'purchase_receipt_no',
@@ -38,8 +48,15 @@ class PurchaseRequest extends Model
         'vendor_id' => 'integer',
         'requested_by_employee_id' => 'integer',
         'approved_by_user_id' => 'integer',
+        'payment_processed_by_user_id' => 'integer',
+        'payment_account_id' => 'integer',
+        'payment_account_transaction_id' => 'integer',
+        'payment_amount' => 'decimal:2',
+        'payment_exchange_rate_snapshot' => 'decimal:6',
+        'payment_account_amount' => 'decimal:2',
         'received_by_user_id' => 'integer',
         'approved_at' => 'datetime',
+        'payment_processed_at' => 'datetime',
         'received_at' => 'datetime',
         'requested_at' => 'datetime',
     ];
@@ -77,6 +94,21 @@ class PurchaseRequest extends Model
     public function receivedByUser(): BelongsTo
     {
         return $this->belongsTo(User::class, 'received_by_user_id')->withTrashed();
+    }
+
+    public function paymentProcessedByUser(): BelongsTo
+    {
+        return $this->belongsTo(User::class, 'payment_processed_by_user_id')->withTrashed();
+    }
+
+    public function paymentAccount(): BelongsTo
+    {
+        return $this->belongsTo(Account::class, 'payment_account_id')->withTrashed();
+    }
+
+    public function paymentAccountTransaction(): BelongsTo
+    {
+        return $this->belongsTo(AccountTransaction::class, 'payment_account_transaction_id');
     }
 
     public function items(): HasMany

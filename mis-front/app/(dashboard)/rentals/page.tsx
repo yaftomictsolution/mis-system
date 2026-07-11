@@ -795,7 +795,7 @@ export default function RentalsPage() {
   );
 
   return (
-    <RequirePermission permission="apartments.view">
+    <RequirePermission permission="rentals.view">
       <div className="mx-auto max-w-[1600px] p-6 lg:p-8">
         <PageHeader title="Apartment Rentals" subtitle="Manage rental contracts with customizable advance months">
           {canCreateRental && (

@@ -396,7 +396,11 @@ function queuePreview(items: InternalQueueItem[]): DashboardApproval[] {
   return [...items]
     .sort((left, right) => right.sortTs - left.sortTs)
     .slice(0, QUEUE_PREVIEW_LIMIT)
-    .map(({ sortTs: _sortTs, ...item }) => item);
+    .map((item) => {
+      const { sortTs, ...preview } = item;
+      void sortTs;
+      return preview;
+    });
 }
 
 async function buildWorkflowApprovalQueues({
@@ -436,7 +440,10 @@ async function buildWorkflowApprovalQueues({
     }));
 
   const adminPurchaseItems: InternalQueueItem[] = purchaseRequests
-    .filter((row) => safeStatus(row.status) === "pending_admin_approval")
+    .filter((row) => {
+      const status = safeStatus(row.status);
+      return status === "pending_admin_approval" || status === "pending";
+    })
     .map((row) => ({
       id: `purchase-admin-${row.uuid}`,
       desc: `Purchase request ${row.request_no} is waiting for approval`,
@@ -574,9 +581,11 @@ async function buildAssetRequestQueueCards(
 ): Promise<DashboardAssetQueueCard[]> {
   const assetRequests = await db.asset_requests.toArray();
   const canSeeAdminAssetQueue =
-    hasAnyRole(roles, "Admin") || hasAnyPermission(permissions, "inventory.approve");
+    hasAnyRole(roles, "Admin") || hasAnyPermission(permissions, ["inventory.approve", "asset_requests.approve"]);
   const canSeeStorekeeperAssetQueue =
-    hasAnyRole(roles, ["Admin", "Storekeeper"]) || hasAnyPermission(permissions, "inventory.issue");
+    hasAnyRole(roles, ["Admin", "Storekeeper"]) || hasAnyPermission(permissions, ["inventory.issue", "asset_requests.issue"]);
+  const canSeeProjectManagerAssetReturnQueue =
+    hasAnyRole(roles, "ProjectManager") || hasAnyPermission(permissions, "inventory.request");
 
   const waitingApprovalCount = assetRequests.filter((row) => {
     const status = safeStatus(row.status);
@@ -607,6 +616,9 @@ async function buildAssetRequestQueueCards(
       helperText: "Approved asset requests that can now be allocated.",
       color: "blue",
     });
+  }
+
+  if (canSeeStorekeeperAssetQueue || canSeeProjectManagerAssetReturnQueue) {
     cards.push({
       id: "asset_allocated",
       label: "Asset Currently Allocated",

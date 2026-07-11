@@ -15,6 +15,7 @@ class MaterialRequestItem extends Model
         'quantity_requested',
         'quantity_approved',
         'quantity_issued',
+        'quantity_returned',
         'unit',
         'notes',
     ];
@@ -25,6 +26,7 @@ class MaterialRequestItem extends Model
         'quantity_requested' => 'decimal:2',
         'quantity_approved' => 'decimal:2',
         'quantity_issued' => 'decimal:2',
+        'quantity_returned' => 'decimal:2',
     ];
 
     public function request(): BelongsTo
