@@ -6,6 +6,7 @@ use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreSalaryAdvanceRequest;
 use App\Models\Employee;
 use App\Models\SalaryAdvance;
+use App\Services\AccountLedgerService;
 use App\Services\SalaryAdvanceBalanceService;
 use App\Support\PermanentDeleteDependencyInspector;
 use Illuminate\Http\JsonResponse;
@@ -18,9 +19,9 @@ class SalaryAdvanceController extends Controller
     private const OFFLINE_WINDOW_MONTHS = 6;
 
     public function __construct(
-        private readonly SalaryAdvanceBalanceService $salaryAdvanceBalanceService
-    ) {
-    }
+        private readonly SalaryAdvanceBalanceService $salaryAdvanceBalanceService,
+        private readonly AccountLedgerService $accountLedgerService,
+    ) {}
 
     public function index(Request $request): JsonResponse
     {
@@ -34,12 +35,14 @@ class SalaryAdvanceController extends Controller
 
         $offline = $request->boolean('offline');
         $since = $validated['since'] ?? null;
-        $includeDeleted = $offline || !is_null($since);
+        $includeDeleted = $offline || ! is_null($since);
 
         $query = SalaryAdvance::query()
             ->with([
                 'employee:id,uuid,first_name,last_name',
                 'user:id,name',
+                'account:id,uuid,name,currency',
+                'accountTransaction:id,uuid',
             ])
             ->orderByDesc('updated_at');
 
@@ -116,7 +119,7 @@ class SalaryAdvanceController extends Controller
                 : null;
 
             if (! $advance) {
-                $advance = new SalaryAdvance();
+                $advance = new SalaryAdvance;
                 $advance->uuid = $incomingUuid !== '' ? $incomingUuid : (string) Str::uuid();
                 $created = true;
                 $advance->deducted_amount = 0;
@@ -131,14 +134,20 @@ class SalaryAdvanceController extends Controller
                 'currency_code' => $this->resolveAdvanceCurrency($data, null, (int) $data['employee_id']),
                 'user_id' => isset($data['user_id']) ? (int) $data['user_id'] : ($advance->user_id ?: $request->user()?->id),
                 'reason' => isset($data['reason']) ? trim((string) $data['reason']) ?: null : null,
+                'account_id' => isset($data['account_id']) ? (int) $data['account_id'] : null,
+                'paid_at' => ! empty($data['paid_at']) ? $data['paid_at'] : null,
             ]);
             $this->salaryAdvanceBalanceService->syncAdvanceSnapshot(
                 $advance,
                 (string) ($data['status'] ?? 'pending')
             );
             $advance->save();
+            $this->accountLedgerService->syncSalaryAdvancePosting(
+                $advance,
+                (int) ($request->user()?->id ?? 0)
+            );
 
-            return $advance->fresh(['employee', 'user']);
+            return $advance->fresh(['employee', 'user', 'account', 'accountTransaction']);
         });
 
         return response()->json([
@@ -161,14 +170,24 @@ class SalaryAdvanceController extends Controller
                 'currency_code' => $this->resolveAdvanceCurrency($data, $advance, (int) $data['employee_id']),
                 'user_id' => isset($data['user_id']) ? (int) $data['user_id'] : ($advance->user_id ?: $request->user()?->id),
                 'reason' => isset($data['reason']) ? trim((string) $data['reason']) ?: null : null,
+                'account_id' => array_key_exists('account_id', $data)
+                    ? ($data['account_id'] !== null ? (int) $data['account_id'] : null)
+                    : $advance->account_id,
+                'paid_at' => array_key_exists('paid_at', $data)
+                    ? (! empty($data['paid_at']) ? $data['paid_at'] : null)
+                    : $advance->paid_at,
             ]);
             $this->salaryAdvanceBalanceService->syncAdvanceSnapshot(
                 $advance,
                 (string) ($data['status'] ?? $advance->status)
             );
             $advance->save();
+            $this->accountLedgerService->syncSalaryAdvancePosting(
+                $advance,
+                (int) ($request->user()?->id ?? 0)
+            );
 
-            return $advance->fresh(['employee', 'user']);
+            return $advance->fresh(['employee', 'user', 'account', 'accountTransaction']);
         });
 
         return response()->json([
@@ -176,12 +195,23 @@ class SalaryAdvanceController extends Controller
         ]);
     }
 
-    public function destroy(string $uuid): JsonResponse
+    public function destroy(Request $request, string $uuid): JsonResponse
     {
-        $advance = SalaryAdvance::withTrashed()->where('uuid', $uuid)->first();
-        if ($advance && ! $advance->trashed()) {
+        DB::transaction(function () use ($uuid, $request): void {
+            $advance = SalaryAdvance::withTrashed()->where('uuid', $uuid)->lockForUpdate()->first();
+            if (! $advance || $advance->trashed()) {
+                return;
+            }
+            if ((float) $advance->deducted_amount > 0 || $advance->deductions()->exists()) {
+                abort(409, 'A salary advance that has payroll deductions cannot be deleted.');
+            }
+
+            $this->accountLedgerService->reverseLinkedSalaryAdvancePosting(
+                $advance,
+                (int) ($request->user()?->id ?? 0)
+            );
             $advance->delete();
-        }
+        });
 
         return response()->json([
             'message' => 'Deleted',
@@ -232,6 +262,15 @@ class SalaryAdvanceController extends Controller
             'user_name' => $advance->user?->name,
             'reason' => $advance->reason,
             'status' => $advance->status,
+            'account_id' => $advance->account_id,
+            'account_uuid' => $advance->account?->uuid,
+            'account_name' => $advance->account?->name,
+            'account_currency' => $advance->account?->currency,
+            'account_transaction_uuid' => $advance->accountTransaction?->uuid,
+            'payment_currency_code' => $advance->payment_currency_code,
+            'exchange_rate_snapshot' => $advance->exchange_rate_snapshot !== null ? (float) $advance->exchange_rate_snapshot : null,
+            'advance_account_amount' => $advance->advance_account_amount !== null ? (float) $advance->advance_account_amount : null,
+            'paid_at' => optional($advance->paid_at)->toISOString(),
             'deducted_amount' => (float) $advance->deducted_amount,
             'remaining_amount' => (float) $advance->remaining_amount,
             'created_at' => optional($advance->created_at)->toISOString(),
@@ -256,6 +295,7 @@ class SalaryAdvanceController extends Controller
             ->value('salary_currency_code');
 
         $normalizedEmployeeCurrency = strtoupper(trim((string) $employeeCurrency));
+
         return in_array($normalizedEmployeeCurrency, ['USD', 'AFN'], true) ? $normalizedEmployeeCurrency : 'USD';
     }
 }

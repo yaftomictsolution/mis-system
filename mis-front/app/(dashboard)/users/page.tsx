@@ -1,8 +1,9 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSelector } from "react-redux";
 import { Plus } from "lucide-react";
-import RequireAdmin from "@/components/auth/RequireAdmin";
+import RequirePermission from "@/components/auth/RequirePermission";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { FormField } from "@/components/ui/FormField";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -12,6 +13,8 @@ import { type UserRow } from "@/db/localDB";
 import { customersListLocal, customersPullToLocal } from "@/modules/customers/customers.repo";
 import { userRolePullToLocal } from "@/modules/userRoles/userRoles.repo";
 import { useLanguage } from "../../context/LanguageContext";
+import { hasAnyRole } from "@/lib/permissions";
+import type { RootState } from "@/store/store";
 
 import {
   UserListLocal,
@@ -46,6 +49,11 @@ const formatDate = (value: number): string =>
   });
 
 export default function UsersPage() {
+
+  const user = useSelector((state: RootState) => state.auth.user);
+  const isAdmin = hasAnyRole(user?.roles ?? [], "Admin");
+  const canCreate = isAdmin || Boolean(user?.permissions?.includes("users.create"));
+  const canUpdate = isAdmin || Boolean(user?.permissions?.includes("users.update"));
 
   const [data, setData] = useState<UserViewRow[]>([]);
   const [loading, setLoading] = useState(true);
@@ -259,24 +267,26 @@ export default function UsersPage() {
   );
 
   return (
-    <RequireAdmin>
+    <RequirePermission permission={["users.view", "users.create", "users.update"]}>
       <div className="mx-auto max-w-[1600px] p-6 lg:p-8">
         <PageHeader title={tr("Users")} subtitle={tr("Manage users and profiles")}>
-          <button
-            type="button"
-            onClick={openCreate}
-            className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 font-medium text-white shadow-lg shadow-blue-500/20 transition-colors hover:bg-blue-700"
-          >
-            <Plus size={18} /> {tr("Add User")}
-          </button>
+          {canCreate ? (
+            <button
+              type="button"
+              onClick={openCreate}
+              className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 font-medium text-white shadow-lg shadow-blue-500/20 transition-colors hover:bg-blue-700"
+            >
+              <Plus size={18} /> {tr("Add User")}
+            </button>
+          ) : null}
         </PageHeader>
 
         <DataTable
           columns={columns}
           data={data}
           loading={loading}
-          onEdit={openEdit}
-          onDelete={openDelete}
+          onEdit={canUpdate ? openEdit : undefined}
+          onDelete={canUpdate ? openDelete : undefined}
           searchKeys={["name", "roles", "customer_name"]}
           pageSize={TABLE_PAGE_SIZE}
         />
@@ -358,6 +368,6 @@ export default function UsersPage() {
           message={`${tr("Are you sure you want to delete user")} ${current.name ?? ""}? ${tr("This action cannot be undone.")}`}
         />
       </div>
-    </RequireAdmin>
+    </RequirePermission>
   );
 }

@@ -136,6 +136,7 @@ class SalaryPaymentController extends Controller
             $payment->save();
             $this->salaryAdvanceBalanceService->syncSalaryPaymentDeductions($payment);
             $this->accountLedgerService->syncSalaryPaymentPosting($payment, (int) ($request->user()?->id ?? 0));
+            app(\App\Services\TaxManagementService::class)->recordSalaryPayment($payment);
 
             return $payment->fresh(['employee', 'user', 'account', 'accountTransaction']);
         });
@@ -158,6 +159,7 @@ class SalaryPaymentController extends Controller
             $payment->save();
             $this->salaryAdvanceBalanceService->syncSalaryPaymentDeductions($payment);
             $this->accountLedgerService->syncSalaryPaymentPosting($payment, (int) ($request->user()?->id ?? 0));
+            app(\App\Services\TaxManagementService::class)->recordSalaryPayment($payment);
 
             return $payment->fresh(['employee', 'user', 'account', 'accountTransaction']);
         });
@@ -218,17 +220,26 @@ class SalaryPaymentController extends Controller
         if ($advanceDeducted > $gross) {
             $advanceDeducted = $gross;
         }
-        $taxPercentage = min(100, max(0, round((float) ($data['tax_percentage'] ?? $payment->tax_percentage ?? 0), 2)));
-        $taxDeducted = array_key_exists('tax_percentage', $data)
-            ? min($gross, round($gross * ($taxPercentage / 100), 2))
-            : min($gross, max(0, round((float) ($data['tax_deducted'] ?? $payment->tax_deducted ?? 0), 2)));
-        $otherDeductions = min($gross, max(0, round((float) ($data['other_deductions'] ?? 0), 2)));
-        $net = max(0, round($gross - $advanceDeducted - $taxDeducted - $otherDeductions, 2));
         $status = $this->normalizeStatus((string) ($data['status'] ?? 'draft'));
         $employeeId = (int) $data['employee_id'];
         $employeeCurrency = Employee::query()->where('id', $employeeId)->value('salary_currency_code');
         $salaryCurrency = $this->normalizeCurrency((string) ($data['salary_currency_code'] ?? $employeeCurrency ?? $payment->salary_currency_code ?? 'USD'));
         $salaryRateSnapshot = $this->accountLedgerService->getRateSnapshotForSalaryCurrency($salaryCurrency);
+        $taxDate = ! empty($data['paid_at']) ? substr((string) $data['paid_at'], 0, 10) : ($payment->paid_at?->toDateString() ?: now()->toDateString());
+        $taxService = app(\App\Services\TaxManagementService::class);
+        $taxSetting = $taxService->rulesForDate($taxDate);
+        if ($taxSetting) {
+            $calculatedTax = $taxService->salaryWithholdingCalculation($gross, $salaryCurrency, $taxDate);
+            $taxDeducted = min($gross, (float) $calculatedTax['tax_amount']);
+            $taxPercentage = $gross > 0 ? round($taxDeducted / $gross * 100, 2) : 0;
+        } else {
+            $taxPercentage = min(100, max(0, round((float) ($data['tax_percentage'] ?? $payment->tax_percentage ?? 0), 2)));
+            $taxDeducted = array_key_exists('tax_percentage', $data)
+                ? min($gross, round($gross * ($taxPercentage / 100), 2))
+                : min($gross, max(0, round((float) ($data['tax_deducted'] ?? $payment->tax_deducted ?? 0), 2)));
+        }
+        $otherDeductions = min($gross, max(0, round((float) ($data['other_deductions'] ?? 0), 2)));
+        $net = max(0, round($gross - $advanceDeducted - $taxDeducted - $otherDeductions, 2));
         $grossUsd = $this->accountLedgerService->convertSalaryAmountToUsd($gross, $salaryCurrency, $salaryRateSnapshot);
         $advanceDeductedUsd = $this->accountLedgerService->convertSalaryAmountToUsd($advanceDeducted, $salaryCurrency, $salaryRateSnapshot);
         $taxDeductedUsd = $this->accountLedgerService->convertSalaryAmountToUsd($taxDeducted, $salaryCurrency, $salaryRateSnapshot);

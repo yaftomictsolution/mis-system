@@ -45,8 +45,9 @@ export const NAV_ITEMS = [
     title: 'Finance',
     items: [
       { icon: BadgeDollarSign, label: 'Accounts', permission: "accounts.view", path: '/accounts' },
-      { icon: Wallet, label: 'Expenses', permission: "accounts.view", path: '/expenses' },
+      { icon: Wallet, label: 'Expenses', permission: ["accounts.view", "accounts.create", "accounts.update", "accounting.view", "accounting.manage"], path: '/expenses' },
       { icon: ArrowLeftRight, label: 'Exchange Rates', permission: "exchange_rates.view", path: '/exchange-rates' },
+      { icon: BarChart3, label: 'Accounting', permission: "accounting.view", path: '/accounting' },
     ],
   },
   {
@@ -65,6 +66,7 @@ export const NAV_ITEMS = [
     items: [
       { icon: FolderKanban, label: 'Projects', permission: ["projects.view", "inventory.request"], path: '/projects' },
       { icon: BriefcaseBusiness, label: 'Project Contracts', permission: ["projects.view", "accounts.view"], path: '/project-contracts' },
+      { icon: BarChart3, label: 'Project Budgets & Costs', permission: "accounting.view", path: '/project-costing' },
       { icon: Boxes, label: 'Master Data', permission: ["inventory_master.view", "inventory.request"], path: '/inventories' },
       {
         icon: Boxes,
@@ -83,7 +85,7 @@ export const NAV_ITEMS = [
       {
         icon: ShoppingCart,
         label: 'Purchase Requests',
-        permission: ["purchase_requests.view", "purchase_requests.create", "inventory.request", "inventory.approve", "purchase_requests.approve", "purchase_requests.finance", "inventory.issue", "purchase_requests.receive"],
+        permission: ["purchase_requests.view", "purchase_requests.create", "inventory.request", "inventory.approve", "purchase_requests.approve", "purchase_requests.finance", "inventory.issue", "purchase_requests.receive", "accounting.view", "purchase_orders.create", "purchase_orders.approve", "supplier_invoices.manage", "supplier_invoices.approve", "supplier_invoices.pay"],
         role: ["Admin", "Storekeeper", "Warehouse Manager", "WarehouseManager", "Accountant", "Finance", "FinanceManager", "Finance Manager"],
         path: '/purchase-requests'
       },

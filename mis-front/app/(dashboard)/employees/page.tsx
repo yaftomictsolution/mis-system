@@ -1,5 +1,6 @@
 "use client";
 import {useState,useCallback,useEffect} from 'react'
+import { useSelector } from "react-redux";
 import RequirePermission from "@/components/auth/RequirePermission";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Plus } from "lucide-react";
@@ -9,6 +10,8 @@ import { EmployeeRow } from "@/db/localDB";
 import EmployeeForm from "@/components/employees/EmployeeForm";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
 import { notifyInfo } from "@/lib/notify";
+import { hasAnyRole } from "@/lib/permissions";
+import type { RootState } from "@/store/store";
 
 import {
   createEmptyEmployeeForm,
@@ -64,6 +67,11 @@ const toForm = (row: EmployeeRow): EmployeeFormData => ({
   });
 
 export default function EmployeePage() {
+
+  const user = useSelector((state: RootState) => state.auth.user);
+  const isAdmin = hasAnyRole(user?.roles ?? [], "Admin");
+  const canCreate = isAdmin || Boolean(user?.permissions?.includes("employees.create"));
+  const canUpdate = isAdmin || Boolean(user?.permissions?.includes("employees.update"));
 
   const [rows, setRows] = useState<EmployeeRow[]>([]);
   const [formMode, setFormMode] = useState<FormMode>(null);
@@ -219,17 +227,19 @@ export default function EmployeePage() {
   }, [closeForm, editingUuid, pendingDelete, refresh]);
 
   return (
-    <RequirePermission permission="employees.view">
+    <RequirePermission permission={["employees.view", "employees.create", "employees.update"]}>
         <div className="mx-auto max-w-[1600px] p-6 lg:p-8">
             <PageHeader title="Employee" subtitle="Manage employee records with online and offline CRUD">
-              <button
-                onClick={openCreateForm}
-                type="button"
-                className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700"
-              >
-              <Plus size={16} />
-              {formMode === "create" ? "Hide Form" : "Create Employee"}
-            </button>
+              {canCreate ? (
+                <button
+                  onClick={openCreateForm}
+                  type="button"
+                  className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700"
+                >
+                  <Plus size={16} />
+                  {formMode === "create" ? "Hide Form" : "Create Employee"}
+                </button>
+              ) : null}
           </PageHeader>
           
           <EmployeeForm
@@ -248,8 +258,8 @@ export default function EmployeePage() {
             columns={employeeColumns}
             data={rows}
             loading={loading}
-            onEdit={openEditForm}
-            onDelete={setPendingDelete}
+            onEdit={canUpdate ? openEditForm : undefined}
+            onDelete={canUpdate ? setPendingDelete : undefined}
             searchKeys={["first_name", "last_name", "biometric_user_id", "status", "salary_type"]}
             pageSize={TABLE_PAGE_SIZE}
           />

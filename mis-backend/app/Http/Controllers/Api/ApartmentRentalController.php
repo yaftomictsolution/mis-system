@@ -9,6 +9,7 @@ use App\Models\RentalPayment;
 use App\Models\RentalPaymentReceipt;
 use App\Services\AccountLedgerService;
 use App\Services\RentalBillCreatedFinanceAlertService;
+use App\Services\TaxManagementService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Carbon;
@@ -21,8 +22,8 @@ class ApartmentRentalController extends Controller
     public function __construct(
         private readonly RentalBillCreatedFinanceAlertService $billAlerts,
         private readonly AccountLedgerService $accountLedgerService,
-    ) {
-    }
+    ) {}
+
     public function index(Request $request): JsonResponse
     {
         $validated = $request->validate([
@@ -65,7 +66,7 @@ class ApartmentRentalController extends Controller
             });
         }
 
-        if (!empty($validated['since'])) {
+        if (! empty($validated['since'])) {
             $query->where('updated_at', '>', $validated['since']);
         }
 
@@ -111,23 +112,23 @@ class ApartmentRentalController extends Controller
             ])
             ->latest('updated_at');
 
-        if (!empty($validated['payment_type'])) {
+        if (! empty($validated['payment_type'])) {
             $query->where('payment_type', (string) $validated['payment_type']);
         }
-        if (!empty($validated['status'])) {
+        if (! empty($validated['status'])) {
             $query->where('status', (string) $validated['status']);
         }
-        if (!empty($validated['tenant_id'])) {
+        if (! empty($validated['tenant_id'])) {
             $query->whereHas('rental', function ($builder) use ($validated): void {
                 $builder->where('tenant_id', (int) $validated['tenant_id']);
             });
         }
-        if (!empty($validated['rental_uuid'])) {
+        if (! empty($validated['rental_uuid'])) {
             $query->whereHas('rental', function ($builder) use ($validated): void {
                 $builder->where('uuid', (string) $validated['rental_uuid']);
             });
         }
-        if (!empty($validated['since'])) {
+        if (! empty($validated['since'])) {
             $query->where('updated_at', '>', $validated['since']);
         }
 
@@ -184,6 +185,7 @@ class ApartmentRentalController extends Controller
             'contract_start' => ['required', 'date'],
             'contract_end' => ['required', 'date', 'after_or_equal:contract_start'],
             'monthly_rent' => ['required', 'numeric', 'gt:0'],
+            'tax_withholding_applicable' => ['nullable', 'boolean'],
             'advance_months' => ['nullable', 'integer', 'min:1', 'max:12'],
             'initial_advance_paid' => ['nullable', 'numeric', 'min:0'],
             'initial_payment_method' => ['nullable', 'string', 'max:50'],
@@ -191,9 +193,19 @@ class ApartmentRentalController extends Controller
             'notes' => ['nullable', 'string', 'max:1000'],
         ]);
 
+        $incomingUuid = trim((string) ($data['uuid'] ?? ''));
+        if ($incomingUuid !== '') {
+            $existingRental = ApartmentRental::query()->where('uuid', $incomingUuid)->first();
+            if ($existingRental) {
+                return response()->json([
+                    'data' => $this->rentalPayload($existingRental->fresh(['apartment', 'tenant'])),
+                ]);
+            }
+        }
+
         $apartment = Apartment::query()->findOrFail((int) $data['apartment_id']);
         $apartmentStatus = strtolower(trim((string) ($apartment->status ?? 'available')));
-        if (!in_array($apartmentStatus, ['available', 'reserved'], true)) {
+        if (! in_array($apartmentStatus, ['available', 'reserved'], true)) {
             return response()->json([
                 'message' => 'Only available apartments can start rental contract.',
             ], 422);
@@ -232,7 +244,7 @@ class ApartmentRentalController extends Controller
             $actorId,
             $apartment
         ): ApartmentRental {
-            $rental = new ApartmentRental();
+            $rental = new ApartmentRental;
             $rental->uuid = trim((string) ($data['uuid'] ?? '')) ?: (string) Str::uuid();
             $rental->rental_id = $this->nextRentalId();
             $rental->apartment_id = (int) $data['apartment_id'];
@@ -241,6 +253,7 @@ class ApartmentRentalController extends Controller
             $rental->contract_start = (string) $data['contract_start'];
             $rental->contract_end = $data['contract_end'] ?? null;
             $rental->monthly_rent = $monthlyRent;
+            $rental->tax_withholding_applicable = (bool) ($data['tax_withholding_applicable'] ?? true);
             $rental->advance_months = $advanceMonths;
             $rental->advance_required_amount = $requiredAdvance;
             $rental->advance_paid_amount = $initialAdvancePaid;
@@ -253,6 +266,14 @@ class ApartmentRentalController extends Controller
             $rental->save();
 
             if ($initialAdvancePaid > 0) {
+                $paymentDate = now()->toDateString();
+                $taxCalculation = app(TaxManagementService::class)->rentalReceiptCalculation(
+                    $paymentDate, $initialAdvancePaid, $monthlyRent, (bool) $rental->tax_withholding_applicable
+                );
+                $netReceived = round($initialAdvancePaid - (float) $taxCalculation['tax_usd'], 2);
+                if ($netReceived <= 0) {
+                    app(AccountingService::class)->fail('Rental withholding must be smaller than the gross amount received.');
+                }
                 $payment = RentalPayment::query()->create([
                     'uuid' => (string) Str::uuid(),
                     'rental_id' => (int) $rental->id,
@@ -275,6 +296,10 @@ class ApartmentRentalController extends Controller
                     'receipt_no' => $this->nextReceiptNo(),
                     'payment_date' => now(),
                     'amount' => $initialAdvancePaid,
+                    'tax_withheld_afn' => $taxCalculation['tax_afn'],
+                    'tax_withheld_usd' => $taxCalculation['tax_usd'],
+                    'tax_rate_percent' => $taxCalculation['rate_percent'],
+                    'usd_to_afn_rate' => $taxCalculation['rate'],
                     'payment_method' => trim((string) ($data['initial_payment_method'] ?? 'cash')) ?: 'cash',
                     'reference_no' => null,
                     'received_by' => $actorId,
@@ -284,7 +309,7 @@ class ApartmentRentalController extends Controller
 
                 $posting = $this->accountLedgerService->postModuleTransaction(
                     accountId: (int) $data['initial_account_id'],
-                    sourceAmount: $initialAdvancePaid,
+                    sourceAmount: $netReceived,
                     sourceCurrency: 'USD',
                     direction: 'in',
                     module: 'rentals',
@@ -302,6 +327,10 @@ class ApartmentRentalController extends Controller
                         'rental_payment_uuid' => $payment->uuid,
                         'rental_receipt_id' => $receipt->id,
                         'rental_receipt_uuid' => $receipt->uuid,
+                        'gross_amount_usd' => $initialAdvancePaid,
+                        'tax_withheld_usd' => $taxCalculation['tax_usd'],
+                        'tax_withheld_afn' => $taxCalculation['tax_afn'],
+                        'tax_type' => 'rental_withholding',
                     ]
                 );
 
@@ -310,6 +339,8 @@ class ApartmentRentalController extends Controller
                 $receipt->exchange_rate_snapshot = $posting['exchange_rate_snapshot'];
                 $receipt->account_amount = $posting['account_amount'];
                 $receipt->saveQuietly();
+                $journalId = DB::table('journal_entries')->where('source_key', 'cash:'.$posting['transaction']->uuid)->value('id');
+                app(TaxManagementService::class)->recordRentalReceipt($receipt, $rental, $taxCalculation, $journalId ? (int) $journalId : null);
             }
 
             $this->syncRentalPaymentTotals($rental);
@@ -333,6 +364,7 @@ class ApartmentRentalController extends Controller
             'contract_start' => ['sometimes', 'date'],
             'contract_end' => ['nullable', 'date'],
             'monthly_rent' => ['sometimes', 'numeric', 'gt:0'],
+            'tax_withholding_applicable' => ['sometimes', 'boolean'],
             'advance_months' => ['sometimes', 'integer', 'min:1', 'max:12'],
             'status' => ['nullable', 'in:draft,advance_pending,active,completed,terminated,defaulted,cancelled'],
         ]);
@@ -345,6 +377,9 @@ class ApartmentRentalController extends Controller
 
         $rental->fill($data);
         $rental->monthly_rent = $monthlyRent;
+        if (array_key_exists('tax_withholding_applicable', $data)) {
+            $rental->tax_withholding_applicable = (bool) $data['tax_withholding_applicable'];
+        }
         $rental->advance_months = $advanceMonths;
         $rental->advance_required_amount = $requiredAdvance;
         $rental->advance_remaining_amount = $remainingAdvance;
@@ -489,7 +524,7 @@ class ApartmentRentalController extends Controller
     public function generateBill(Request $request, string $uuid): JsonResponse
     {
         $actor = $request->user();
-        if (!$actor || !$actor->can('rental_payments.process')) {
+        if (! $actor || ! $actor->can('rental_payments.process')) {
             return response()->json([
                 'message' => 'You do not have permission to generate customer bills.',
             ], 403);
@@ -573,7 +608,7 @@ class ApartmentRentalController extends Controller
     public function approvePayment(Request $request, string $uuid): JsonResponse
     {
         $actor = $request->user();
-        if (!$actor || !$actor->can('rental_payments.approve')) {
+        if (! $actor || ! $actor->can('rental_payments.approve')) {
             return response()->json([
                 'message' => 'Only finance users can approve rental payments.',
             ], 403);
@@ -585,7 +620,7 @@ class ApartmentRentalController extends Controller
             ->firstOrFail();
 
         $rental = $payment->rental;
-        if (!$rental) {
+        if (! $rental) {
             return response()->json([
                 'message' => 'Rental contract not found for this bill.',
             ], 404);
@@ -597,7 +632,7 @@ class ApartmentRentalController extends Controller
             ], 422);
         }
 
-        if (!in_array((string) $payment->status, ['pending', 'pending_admin_approval'], true)) {
+        if (! in_array((string) $payment->status, ['pending', 'pending_admin_approval'], true)) {
             return response()->json([
                 'message' => 'Only pending rental bills can be approved.',
             ], 422);
@@ -620,7 +655,7 @@ class ApartmentRentalController extends Controller
     public function rejectPayment(Request $request, string $uuid): JsonResponse
     {
         $actor = $request->user();
-        if (!$actor || !$actor->can('rental_payments.approve')) {
+        if (! $actor || ! $actor->can('rental_payments.approve')) {
             return response()->json([
                 'message' => 'Only finance users can reject rental payments.',
             ], 403);
@@ -632,13 +667,13 @@ class ApartmentRentalController extends Controller
             ->firstOrFail();
 
         $rental = $payment->rental;
-        if (!$rental) {
+        if (! $rental) {
             return response()->json([
                 'message' => 'Rental contract not found for this bill.',
             ], 404);
         }
 
-        if (!in_array((string) $payment->status, ['pending', 'pending_admin_approval'], true)) {
+        if (! in_array((string) $payment->status, ['pending', 'pending_admin_approval'], true)) {
             return response()->json([
                 'message' => 'Only pending rental bills can be rejected.',
             ], 422);
@@ -651,7 +686,7 @@ class ApartmentRentalController extends Controller
         $payment->status = 'rejected';
         $payment->approved_by = (int) $actor->id;
         $payment->approved_at = now();
-        if (!empty($data['notes'])) {
+        if (! empty($data['notes'])) {
             $payment->notes = trim((string) $data['notes']);
         }
         $payment->save();
@@ -668,7 +703,7 @@ class ApartmentRentalController extends Controller
     public function processPayment(Request $request, string $uuid): JsonResponse
     {
         $actor = $request->user();
-        if (!$actor || !$actor->can('rental_payments.process')) {
+        if (! $actor || ! $actor->can('rental_payments.process')) {
             return response()->json([
                 'message' => 'Only finance users can process rental payments.',
             ], 403);
@@ -680,7 +715,7 @@ class ApartmentRentalController extends Controller
             ->firstOrFail();
 
         $rental = $payment->rental;
-        if (!$rental) {
+        if (! $rental) {
             return response()->json([
                 'message' => 'Rental contract not found for this bill.',
             ], 404);
@@ -692,7 +727,7 @@ class ApartmentRentalController extends Controller
             ], 422);
         }
 
-        if (!in_array((string) $payment->status, ['approved_for_payment', 'partial'], true)) {
+        if (! in_array((string) $payment->status, ['approved_for_payment', 'partial'], true)) {
             return response()->json([
                 'message' => 'Bill approval is required before payment processing.',
             ], 422);
@@ -728,6 +763,13 @@ class ApartmentRentalController extends Controller
         $remainingAfter = $this->toMoney(max(0, $amountDue - $newPaid));
         $paymentStatus = $remainingAfter <= 0 ? 'paid' : 'partial';
         $paymentDate = $data['payment_date'] ?? now()->toDateString();
+        $taxCalculation = app(TaxManagementService::class)->rentalReceiptCalculation(
+            $paymentDate, $approvedAmount, (float) $rental->monthly_rent, (bool) $rental->tax_withholding_applicable
+        );
+        $netReceived = round($approvedAmount - (float) $taxCalculation['tax_usd'], 2);
+        if ($netReceived <= 0) {
+            return response()->json(['message' => 'Rental withholding must be smaller than the gross amount received.'], 422);
+        }
 
         [$payment, $receipt, $rental] = DB::transaction(function () use (
             $payment,
@@ -738,7 +780,9 @@ class ApartmentRentalController extends Controller
             $paymentStatus,
             $data,
             $actor,
-            $approvedAmount
+            $approvedAmount,
+            $taxCalculation,
+            $netReceived
         ): array {
             $payment = RentalPayment::query()->lockForUpdate()->findOrFail($payment->id);
             $rental = ApartmentRental::query()->lockForUpdate()->findOrFail($rental->id);
@@ -749,7 +793,7 @@ class ApartmentRentalController extends Controller
             $payment->status = $paymentStatus;
             $payment->approved_by = (int) $actor->id;
             $payment->approved_at = now();
-            if (!empty($data['notes'])) {
+            if (! empty($data['notes'])) {
                 $payment->notes = trim((string) $data['notes']);
             }
             $payment->save();
@@ -762,6 +806,10 @@ class ApartmentRentalController extends Controller
                 'receipt_no' => $this->nextReceiptNo(),
                 'payment_date' => $paymentDate,
                 'amount' => $approvedAmount,
+                'tax_withheld_afn' => $taxCalculation['tax_afn'],
+                'tax_withheld_usd' => $taxCalculation['tax_usd'],
+                'tax_rate_percent' => $taxCalculation['rate_percent'],
+                'usd_to_afn_rate' => $taxCalculation['rate'],
                 'payment_method' => trim((string) ($data['payment_method'] ?? 'cash')) ?: 'cash',
                 'reference_no' => $data['reference_no'] ?? null,
                 'received_by' => (int) $actor->id,
@@ -771,7 +819,7 @@ class ApartmentRentalController extends Controller
 
             $posting = $this->accountLedgerService->postModuleTransaction(
                 accountId: (int) $data['account_id'],
-                sourceAmount: $approvedAmount,
+                sourceAmount: $netReceived,
                 sourceCurrency: 'USD',
                 direction: 'in',
                 module: 'rentals',
@@ -789,6 +837,10 @@ class ApartmentRentalController extends Controller
                     'rental_payment_uuid' => $payment->uuid,
                     'rental_receipt_id' => $receipt->id,
                     'rental_receipt_uuid' => $receipt->uuid,
+                    'gross_amount_usd' => $approvedAmount,
+                    'tax_withheld_usd' => $taxCalculation['tax_usd'],
+                    'tax_withheld_afn' => $taxCalculation['tax_afn'],
+                    'tax_type' => 'rental_withholding',
                 ]
             );
 
@@ -797,6 +849,8 @@ class ApartmentRentalController extends Controller
             $receipt->exchange_rate_snapshot = $posting['exchange_rate_snapshot'];
             $receipt->account_amount = $posting['account_amount'];
             $receipt->saveQuietly();
+            $journalId = DB::table('journal_entries')->where('source_key', 'cash:'.$posting['transaction']->uuid)->value('id');
+            app(TaxManagementService::class)->recordRentalReceipt($receipt, $rental, $taxCalculation, $journalId ? (int) $journalId : null);
 
             $this->syncRentalPaymentTotals($rental);
 
@@ -882,7 +936,7 @@ class ApartmentRentalController extends Controller
             ->where('apartment_id', $apartmentId)
             ->whereIn('status', ['draft', 'advance_pending', 'active'])
             ->exists();
-        if (!$hasOpenRental) {
+        if (! $hasOpenRental) {
             $this->setApartmentStatus($apartmentId, 'available');
         }
     }
@@ -890,19 +944,22 @@ class ApartmentRentalController extends Controller
     private function nextRentalId(): string
     {
         $next = ((int) ApartmentRental::query()->max('id')) + 1;
-        return 'RNT-' . str_pad((string) $next, 6, '0', STR_PAD_LEFT);
+
+        return 'RNT-'.str_pad((string) $next, 6, '0', STR_PAD_LEFT);
     }
 
     private function nextReceiptNo(): string
     {
         $next = ((int) RentalPaymentReceipt::query()->max('id')) + 1;
-        return 'RRC-' . str_pad((string) $next, 6, '0', STR_PAD_LEFT);
+
+        return 'RRC-'.str_pad((string) $next, 6, '0', STR_PAD_LEFT);
     }
 
     private function nextBillNo(): string
     {
         $next = ((int) RentalPayment::query()->max('id')) + 1;
-        return 'RBL-' . str_pad((string) $next, 6, '0', STR_PAD_LEFT);
+
+        return 'RBL-'.str_pad((string) $next, 6, '0', STR_PAD_LEFT);
     }
 
     private function computeNextDueDate(string $contractStart): ?string
@@ -949,6 +1006,7 @@ class ApartmentRentalController extends Controller
             $anchor = $latestMonthly->due_date ?? $latestMonthly->paid_date;
             if ($anchor) {
                 $next = Carbon::parse($anchor)->addMonthNoOverflow();
+
                 return $next->toDateString();
             }
         }
@@ -960,6 +1018,7 @@ class ApartmentRentalController extends Controller
 
         try {
             $next = Carbon::parse((string) $rental->contract_start)->addMonthsNoOverflow($dueAfterMonths);
+
             return $next->toDateString();
         } catch (Throwable) {
             return $this->computeNextDueDate((string) $rental->contract_start);
@@ -969,9 +1028,10 @@ class ApartmentRentalController extends Controller
     private function toMoney(mixed $value): float
     {
         $n = (float) $value;
-        if (!is_finite($n) || $n < 0) {
+        if (! is_finite($n) || $n < 0) {
             return 0;
         }
+
         return round($n, 2);
     }
 
@@ -994,7 +1054,7 @@ class ApartmentRentalController extends Controller
         $rental->advance_status = $advanceRemaining <= 0 ? 'completed' : ($advancePaid > 0 ? 'partial' : 'pending');
 
         $isClosed = in_array($rental->status, ['completed', 'terminated', 'defaulted', 'cancelled'], true);
-        if (!$isClosed) {
+        if (! $isClosed) {
             if ($rental->advance_status !== 'completed') {
                 $rental->status = 'advance_pending';
             } else {
@@ -1011,7 +1071,7 @@ class ApartmentRentalController extends Controller
     {
         $status = (string) $rental->status;
         if (
-            !in_array($status, ['completed', 'terminated', 'defaulted', 'cancelled'], true) &&
+            ! in_array($status, ['completed', 'terminated', 'defaulted', 'cancelled'], true) &&
             (float) ($rental->advance_remaining_amount ?? 0) <= 0.0001
         ) {
             $status = 'active';
@@ -1027,6 +1087,7 @@ class ApartmentRentalController extends Controller
             'contract_start' => $rental->contract_start?->toDateString(),
             'contract_end' => $rental->contract_end?->toDateString(),
             'monthly_rent' => (float) $rental->monthly_rent,
+            'tax_withholding_applicable' => (bool) $rental->tax_withholding_applicable,
             'advance_months' => (int) $rental->advance_months,
             'advance_required_amount' => (float) $rental->advance_required_amount,
             'advance_paid_amount' => (float) $rental->advance_paid_amount,

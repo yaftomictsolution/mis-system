@@ -14,6 +14,7 @@ class MunicipalityReceipt extends Model
         'payment_date',
         'amount',
         'payment_method',
+        'payment_source',
         'notes',
         'received_by',
         'account_id',

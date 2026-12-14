@@ -56,6 +56,11 @@ class ApartmentController extends Controller
     {
         $validated = $request->validate([
             'q' => ['nullable', 'string', 'max:255'],
+            'project_id' => ['nullable', 'integer', 'min:1', 'exists:projects,id'],
+            'project_uuid' => ['nullable', 'uuid', 'exists:projects,uuid'],
+            'township_id' => ['nullable', 'integer', 'min:1', 'exists:townships,id'],
+            'township_uuid' => ['nullable', 'uuid', 'exists:townships,uuid'],
+            'status' => ['nullable', 'string', 'max:50'],
             'since' => ['nullable', 'date'],
             'offline' => ['nullable', 'boolean'],
             'page' => ['nullable', 'integer', 'min:1'],
@@ -64,7 +69,7 @@ class ApartmentController extends Controller
 
         $offline = $request->boolean('offline');
         $since = $validated['since'] ?? null;
-        $includeDeleted = $offline || !is_null($since);
+        $includeDeleted = $offline || ! is_null($since);
 
         $query = Apartment::query()
             ->select([
@@ -77,6 +82,9 @@ class ApartmentController extends Controller
                 'total_price',
                 'usage_type',
                 'block_number',
+                'building_number',
+                'block_name',
+                'phase',
                 'unit_number',
                 'floor_number',
                 'bedrooms',
@@ -136,7 +144,27 @@ class ApartmentController extends Controller
             });
         }
 
-        if (!empty($validated['since'])) {
+        if (! empty($validated['project_id'])) {
+            $query->where('project_id', (int) $validated['project_id']);
+        }
+
+        if (! empty($validated['project_uuid'])) {
+            $query->whereHas('project', fn ($project) => $project->where('uuid', (string) $validated['project_uuid']));
+        }
+
+        if (! empty($validated['township_id'])) {
+            $query->where('township_id', (int) $validated['township_id']);
+        }
+
+        if (! empty($validated['township_uuid'])) {
+            $query->whereHas('township', fn ($township) => $township->where('uuid', (string) $validated['township_uuid']));
+        }
+
+        if (! empty($validated['status'])) {
+            $query->where('status', (string) $validated['status']);
+        }
+
+        if (! empty($validated['since'])) {
             $query->where(function ($builder) use ($validated) {
                 $builder
                     ->where('updated_at', '>', $validated['since'])
@@ -144,7 +172,7 @@ class ApartmentController extends Controller
             });
         }
 
-        if (!empty($validated['offline'])) {
+        if (! empty($validated['offline'])) {
             $windowStart = now()->subMonths(6);
             $query->where(function ($builder) use ($windowStart) {
                 $builder
@@ -193,6 +221,13 @@ class ApartmentController extends Controller
             ], 409);
         }
 
+        if ($matchByUuid && ! $matchByUuid->trashed()) {
+            return response()->json([
+                'data' => $this->apartmentPayload($matchByUuid->fresh(['project', 'township', 'currentOwnerSale.customer', 'documents', 'qrAccessToken'])),
+                'restored' => false,
+            ]);
+        }
+
         $apartment = $matchByUuid;
         if (! $apartment && $matchByCode && $incomingUuid !== '' && $matchByCode->uuid === $incomingUuid) {
             $apartment = $matchByCode;
@@ -201,8 +236,8 @@ class ApartmentController extends Controller
         $created = false;
         $restored = false;
 
-        if (!$apartment) {
-            $apartment = new Apartment();
+        if (! $apartment) {
+            $apartment = new Apartment;
             $apartment->uuid = $incomingUuid !== '' ? $incomingUuid : (string) Str::uuid();
             $created = true;
         } elseif ($apartment->trashed()) {
@@ -281,7 +316,7 @@ class ApartmentController extends Controller
     public function destroy(string $uuid): JsonResponse
     {
         $apartment = Apartment::withTrashed()->where('uuid', $uuid)->first();
-        if ($apartment && !$apartment->trashed()) {
+        if ($apartment && ! $apartment->trashed()) {
             $apartment->delete();
         }
 
@@ -293,7 +328,7 @@ class ApartmentController extends Controller
     public function forceDestroy(string $uuid): JsonResponse
     {
         $apartment = Apartment::withTrashed()->where('uuid', $uuid)->firstOrFail();
-        if (!$apartment->trashed()) {
+        if (! $apartment->trashed()) {
             return response()->json([
                 'message' => 'Apartment must be soft-deleted before permanent delete.',
             ], 409);
@@ -347,6 +382,9 @@ class ApartmentController extends Controller
             'total_price',
             'usage_type',
             'block_number',
+            'building_number',
+            'block_name',
+            'phase',
             'unit_number',
             'floor_number',
             'bedrooms',

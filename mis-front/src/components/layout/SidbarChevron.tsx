@@ -1,21 +1,13 @@
+"use client";
 import { useDispatch, useSelector } from "react-redux";
-import { setSidebarOpen } from "../../store/uiSlice";
-import { ChevronLeft, ChevronRight } from "lucide-react";
-import { RootState } from "@/store/store";
+import { setSidebarOpen } from "@/store/uiSlice";
+import { PanelLeftClose, PanelLeftOpen } from "lucide-react";
+import type { RootState } from "@/store/store";
+import { useLanguage } from "../../../app/context/LanguageContext";
 
 export default function SidebarChevron() {
   const { sidebarOpen } = useSelector((state: RootState) => state.ui);
   const dispatch = useDispatch();
-  return (
-    <div className="absolute top-1/2 -right-3 z-50">
-    <button
-        onClick={() => dispatch(setSidebarOpen(!sidebarOpen))}
-        className="rounded-full border border-slate-200 bg-white p-1 text-slate-400 shadow-lg hover:text-slate-900 dark:border-[#12121a] dark:bg-[#2a2a3e] dark:hover:text-white"
-        type="button"
-        aria-label={sidebarOpen ? "Collapse sidebar" : "Expand sidebar"}
-    >
-        {sidebarOpen ? <ChevronLeft size={12} /> : <ChevronRight size={16} />}
-    </button>
-    </div>
-  );
+  const { t, isDari } = useLanguage();
+  return <button onClick={() => dispatch(setSidebarOpen(!sidebarOpen))} className={`sidebar-collapse ${isDari ? "rotate-180" : ""}`} type="button" aria-expanded={sidebarOpen} aria-controls="workspace-navigation" aria-label={t(`dashboardDesign.${sidebarOpen ? "collapse" : "expand"}`)}>{sidebarOpen ? <PanelLeftClose size={15} /> : <PanelLeftOpen size={15} />}</button>;
 }

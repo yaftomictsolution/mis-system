@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSelector } from "react-redux";
 import RequirePermission from "@/components/auth/RequirePermission";
 import { Badge } from "@/components/ui/Badge";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -10,6 +11,8 @@ import { Modal } from "@/components/ui/modal";
 import { PageHeader } from "@/components/ui/PageHeader";
 import type { ExchangeRateRow } from "@/db/localDB";
 import { formatExchangeRate } from "@/lib/currency";
+import { hasAnyRole } from "@/lib/permissions";
+import type { RootState } from "@/store/store";
 import {
   exchangeRateCreate,
   exchangeRateDelete,
@@ -56,6 +59,10 @@ function toDateLabel(value?: number | null): string {
 
 export default function ExchangeRatesPage() {
   const { tr } = useLanguage();
+  const user = useSelector((state: RootState) => state.auth.user);
+  const isAdmin = hasAnyRole(user?.roles ?? [], "Admin");
+  const canCreate = isAdmin || Boolean(user?.permissions?.includes("exchange_rates.create"));
+  const canUpdate = isAdmin || Boolean(user?.permissions?.includes("exchange_rates.update"));
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [rows, setRows] = useState<ExchangeRateRow[]>([]);
@@ -189,19 +196,21 @@ export default function ExchangeRatesPage() {
   }, [pendingDelete, refresh]);
 
   return (
-    <RequirePermission permission="exchange_rates.view">
+    <RequirePermission permission={["exchange_rates.view", "exchange_rates.create", "exchange_rates.update"]}>
       <div className="mx-auto max-w-[1600px] p-6 lg:p-8">
         <PageHeader
           title="Exchange Rates"
           subtitle="Maintain the official daily USD to AFN rate used for account postings and offline salary conversion"
         >
-          <button
-            type="button"
-            onClick={openCreate}
-            className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700"
-          >
-            {tr("Create Exchange Rate")}
-          </button>
+          {canCreate ? (
+            <button
+              type="button"
+              onClick={openCreate}
+              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700"
+            >
+              {tr("Create Exchange Rate")}
+            </button>
+          ) : null}
         </PageHeader>
 
         <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-3">
@@ -226,8 +235,8 @@ export default function ExchangeRatesPage() {
             columns={columns}
             data={rows}
             loading={loading}
-            onEdit={openEdit}
-            onDelete={setPendingDelete}
+            onEdit={canUpdate ? openEdit : undefined}
+            onDelete={canUpdate ? setPendingDelete : undefined}
             canDelete={(row) => row.can_delete !== false}
             searchKeys={["base_currency", "quote_currency", "source", "approved_by_user_name", "notes"]}
             pageSize={TABLE_PAGE_SIZE}

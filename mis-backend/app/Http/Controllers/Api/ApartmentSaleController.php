@@ -4,10 +4,9 @@ namespace App\Http\Controllers\Api;
 
 use App\Http\Controllers\Controller;
 use App\Http\Requests\StoreApartmentSaleRequest;
-use App\Models\Apartment;
+use App\Models\ApartmentSale;
 use App\Models\ApartmentSaleFinancial;
 use App\Models\ApartmentSalePossessionLog;
-use App\Models\ApartmentSale;
 use App\Models\Installment;
 use App\Models\InstallmentPayment;
 use App\Services\AccountLedgerService;
@@ -16,9 +15,10 @@ use App\Services\MunicipalityWorkflowService;
 use App\Services\SaleApprovalAlertService;
 use App\Services\SaleApprovedAlertService;
 use App\Services\SaleCreatedFinanceAlertService;
+use App\Services\SaleRevenueService;
 use App\Services\SaleWorkflowSalesOfficerAlertService;
-use App\Support\ApartmentSaleOwnershipResolver;
 use App\Support\ApartmentSaleCustomerAmounts;
+use App\Support\ApartmentSaleOwnershipResolver;
 use App\Support\PermanentDeleteDependencyInspector;
 use Carbon\CarbonImmutable;
 use Illuminate\Http\JsonResponse;
@@ -40,9 +40,7 @@ class ApartmentSaleController extends Controller
         private readonly SaleWorkflowSalesOfficerAlertService $saleWorkflowAlerts,
         private readonly AccountLedgerService $accountLedgerService,
         private readonly ApartmentSaleOwnershipResolver $ownershipResolver,
-    )
-    {
-    }
+    ) {}
 
     public function index(Request $request): JsonResponse
     {
@@ -58,7 +56,7 @@ class ApartmentSaleController extends Controller
 
         $offline = $request->boolean('offline');
         $since = $validated['since'] ?? null;
-        $includeDeleted = $offline || !is_null($since);
+        $includeDeleted = $offline || ! is_null($since);
 
         $query = ApartmentSale::query()
             ->select([
@@ -88,6 +86,9 @@ class ApartmentSaleController extends Controller
                 'approved_at',
                 'net_price',
                 'actual_net_revenue',
+                'revenue_recognized_at',
+                'recognized_company_revenue',
+                'revenue_journal_id',
                 'status',
                 'deed_status',
                 'deed_issued_at',
@@ -114,9 +115,9 @@ class ApartmentSaleController extends Controller
             ->withCount('installments as installments_count')
             ->orderByDesc('updated_at');
 
-        if (!empty($validated['apartment_id'])) {
+        if (! empty($validated['apartment_id'])) {
             $query->where('apartment_id', (int) $validated['apartment_id']);
-        } elseif (!empty($validated['apartment_uuid'])) {
+        } elseif (! empty($validated['apartment_uuid'])) {
             $query->whereHas('apartment', fn ($builder) => $builder->where('uuid', $validated['apartment_uuid']));
         }
 
@@ -138,7 +139,7 @@ class ApartmentSaleController extends Controller
             });
         }
 
-        if (!empty($validated['since'])) {
+        if (! empty($validated['since'])) {
             $query->where(function ($builder) use ($validated) {
                 $builder
                     ->where('updated_at', '>', $validated['since'])
@@ -146,7 +147,7 @@ class ApartmentSaleController extends Controller
             });
         }
 
-        if (!empty($validated['offline'])) {
+        if (! empty($validated['offline'])) {
             $windowStart = now()->subMonths(6);
             $query->where(function ($builder) use ($windowStart) {
                 $builder
@@ -179,26 +180,32 @@ class ApartmentSaleController extends Controller
         ]);
     }
 
-
-
     public function store(StoreApartmentSaleRequest $request): JsonResponse
     {
-        $data = $this->normalizeSaleInput($request->validated());
+        $validated = $request->validated();
+        $incomingUuid = (string) ($validated['uuid'] ?? '');
+        $existingSale = $incomingUuid !== ''
+            ? ApartmentSale::withTrashed()->where('uuid', $incomingUuid)->first()
+            : null;
+
+        if ($existingSale && ! $existingSale->trashed()) {
+            return response()->json([
+                'data' => $this->salePayload($existingSale->fresh()),
+                'restored' => false,
+            ]);
+        }
+
+        $data = $this->normalizeSaleInput($validated);
         $data = $this->ownershipResolver->prepareSalePayload($data);
         $data['status'] = 'pending';
         $data['approved_at'] = null;
         $actorId = (int) (optional($request->user())->id ?? 0);
-        $incomingUuid = (string) ($data['uuid'] ?? '');
-
-        $sale = null;
-        if ($incomingUuid !== '') {
-            $sale = ApartmentSale::withTrashed()->where('uuid', $incomingUuid)->first();
-        }
+        $sale = $existingSale;
 
         $created = false;
         $restored = false;
-        if (!$sale) {
-            $sale = new ApartmentSale();
+        if (! $sale) {
+            $sale = new ApartmentSale;
             $sale->uuid = $incomingUuid !== '' ? $incomingUuid : (string) Str::uuid();
             $created = true;
         } elseif ($sale->trashed()) {
@@ -239,6 +246,8 @@ class ApartmentSaleController extends Controller
         }
 
         $data = $this->normalizeSaleInput($request->validated());
+        $data['status'] = $sale->status;
+        $data['approved_at'] = $sale->approved_at;
         $data = $this->ownershipResolver->prepareSalePayload($data, $sale);
         $actorId = (int) (optional($request->user())->id ?? 0);
         unset($data['uuid']);
@@ -277,7 +286,7 @@ class ApartmentSaleController extends Controller
                 $this->fillAndSaveSale($sale, $data, $actorId);
                 $this->syncInstallmentsForSale($sale, $data);
                 $financial = $this->financials->recalculateForSale($sale);
-                if (!$this->isApprovalPending($sale)) {
+                if (! $this->isApprovalPending($sale)) {
                     $this->workflow->ensurePaymentLetter($sale, $financial);
                 }
             });
@@ -285,7 +294,7 @@ class ApartmentSaleController extends Controller
 
         if ($state['edit_scope'] === 'limited') {
             $financial = $this->financials->recalculateForSale($sale);
-            if (!$this->isApprovalPending($sale)) {
+            if (! $this->isApprovalPending($sale)) {
                 $this->workflow->ensurePaymentLetter($sale, $financial);
             }
         }
@@ -298,9 +307,9 @@ class ApartmentSaleController extends Controller
     public function destroy(string $uuid): JsonResponse
     {
         $sale = ApartmentSale::withTrashed()->where('uuid', $uuid)->first();
-        if ($sale && !$sale->trashed()) {
+        if ($sale && ! $sale->trashed()) {
             $state = $this->resolveSaleMutationState($sale);
-            if (!$state['can_delete']) {
+            if (! $state['can_delete']) {
                 return response()->json([
                     'message' => 'Sale can only be deleted when it has no recorded payments and no closed workflow history.',
                 ], 409);
@@ -329,7 +338,7 @@ class ApartmentSaleController extends Controller
     public function forceDestroy(string $uuid): JsonResponse
     {
         $sale = ApartmentSale::withTrashed()->where('uuid', $uuid)->firstOrFail();
-        if (!$sale->trashed()) {
+        if (! $sale->trashed()) {
             return response()->json([
                 'message' => 'Sale must be soft-deleted before permanent delete.',
             ], 409);
@@ -367,7 +376,7 @@ class ApartmentSaleController extends Controller
     public function issueDeed(Request $request, string $uuid): JsonResponse
     {
         $actor = $request->user();
-        if (!$actor || !$actor->can('sales.approve')) {
+        if (! $actor || ! $actor->can('sales.approve')) {
             return response()->json([
                 'message' => 'Only admin users can approve and issue ownership deed.',
             ], 403);
@@ -430,6 +439,8 @@ class ApartmentSaleController extends Controller
         $actorId = (int) $actor->id;
 
         DB::transaction(function () use ($sale, $actorId): void {
+            DB::table('ledger_accounts')->orderBy('id')->lockForUpdate()->first();
+            $sale = ApartmentSale::query()->lockForUpdate()->findOrFail($sale->id);
             $currentHandoverStatus = strtolower(trim((string) ($sale->key_handover_status ?? 'not_handed_over')));
 
             $sale->deed_status = 'issued';
@@ -440,13 +451,14 @@ class ApartmentSaleController extends Controller
                 $sale->key_handover_status = 'handed_over';
                 $sale->key_handover_at = now();
                 $sale->key_handover_by = $actorId;
-                if (!$sale->possession_start_date) {
+                if (! $sale->possession_start_date) {
                     $sale->possession_start_date = now()->toDateString();
                 }
             }
 
             $sale->save();
 
+            app(SaleRevenueService::class)->recognize($sale, $actorId);
             $this->ownershipResolver->transferOwnershipToSale($sale);
 
             if ($currentHandoverStatus !== 'handed_over') {
@@ -471,7 +483,7 @@ class ApartmentSaleController extends Controller
     public function approve(Request $request, string $uuid): JsonResponse
     {
         $actor = $request->user();
-        if (!$actor || !$actor->can('sales.approve')) {
+        if (! $actor || ! $actor->can('sales.approve')) {
             return response()->json([
                 'message' => 'Only admin users can approve apartment sales.',
             ], 403);
@@ -525,7 +537,7 @@ class ApartmentSaleController extends Controller
     public function reject(Request $request, string $uuid): JsonResponse
     {
         $actor = $request->user();
-        if (!$actor || !$actor->can('sales.approve')) {
+        if (! $actor || ! $actor->can('sales.approve')) {
             return response()->json([
                 'message' => 'Only admin users can reject apartment sales.',
             ], 403);
@@ -701,7 +713,7 @@ class ApartmentSaleController extends Controller
     public function handoverKey(Request $request, string $uuid): JsonResponse
     {
         $actor = $request->user();
-        if (!$actor || !$actor->can('sales.create')) {
+        if (! $actor || ! $actor->can('sales.create')) {
             return response()->json([
                 'message' => 'You do not have permission to hand over apartment keys.',
             ], 403);
@@ -746,7 +758,7 @@ class ApartmentSaleController extends Controller
 
         if ($sale->payment_type === 'installment') {
             $hasAnyInstallmentPayment = $sale->installments()->where('paid_amount', '>', 0)->exists();
-            if (!$hasAnyInstallmentPayment) {
+            if (! $hasAnyInstallmentPayment) {
                 return response()->json([
                     'message' => 'At least one installment payment must be recorded before key handover.',
                 ], 409);
@@ -758,10 +770,15 @@ class ApartmentSaleController extends Controller
         }
 
         DB::transaction(function () use ($sale, $actor): void {
+            DB::table('ledger_accounts')->orderBy('id')->lockForUpdate()->first();
+            $sale = ApartmentSale::query()->lockForUpdate()->findOrFail($sale->id);
+            if ($sale->key_handover_status === 'handed_over') {
+                return;
+            }
             $sale->key_handover_status = 'handed_over';
             $sale->key_handover_at = now();
             $sale->key_handover_by = (int) $actor->id;
-            if (!$sale->possession_start_date) {
+            if (! $sale->possession_start_date) {
                 $sale->possession_start_date = now()->toDateString();
             }
             $sale->save();
@@ -776,6 +793,7 @@ class ApartmentSaleController extends Controller
             $freshSale = $sale->fresh();
             $financial = $this->financials->recalculateForSale($freshSale);
             $this->workflow->ensurePaymentLetter($freshSale, $financial);
+            app(SaleRevenueService::class)->recognize($freshSale, (int) $actor->id);
         });
 
         return response()->json([
@@ -787,7 +805,7 @@ class ApartmentSaleController extends Controller
     public function terminate(Request $request, string $uuid): JsonResponse
     {
         $actor = $request->user();
-        if (!$actor || !$actor->can('sales.create')) {
+        if (! $actor || ! $actor->can('sales.create')) {
             return response()->json([
                 'message' => 'You do not have permission to terminate sale contracts.',
             ], 403);
@@ -912,7 +930,7 @@ class ApartmentSaleController extends Controller
 
     private function normalizeSaleInput(array $data): array
     {
-        
+
         $totalPrice = max(0, round((float) ($data['total_price'] ?? 0), 2));
         $discount = max(0, round((float) ($data['discount'] ?? 0), 2));
         if ($discount > $totalPrice) {
@@ -923,21 +941,21 @@ class ApartmentSaleController extends Controller
         $paymentType = $paymentType === 'installment' ? 'installment' : 'full';
 
         $status = (string) ($data['status'] ?? 'active');
-        if (!in_array($status, ['active', 'pending', 'approved', 'completed', 'cancelled', 'defaulted', 'terminated'], true)) {
+        if (! in_array($status, ['active', 'pending', 'approved', 'completed', 'cancelled', 'defaulted', 'terminated'], true)) {
             $status = 'active';
         }
 
         $frequencyType = (string) ($data['frequency_type'] ?? 'monthly');
-        if (!in_array($frequencyType, ['weekly', 'monthly', 'quarterly', 'custom_dates'], true)) {
+        if (! in_array($frequencyType, ['weekly', 'monthly', 'quarterly', 'custom_dates'], true)) {
             $frequencyType = 'monthly';
         }
 
         $scheduleLocked = (bool) ($data['schedule_locked'] ?? false);
         $scheduleLockedAt = $data['schedule_locked_at'] ?? null;
-        if ($scheduleLocked && !$scheduleLockedAt) {
+        if ($scheduleLocked && ! $scheduleLockedAt) {
             $scheduleLockedAt = now();
         }
-        if (!$scheduleLocked) {
+        if (! $scheduleLocked) {
             $scheduleLockedAt = null;
         }
 
@@ -963,7 +981,7 @@ class ApartmentSaleController extends Controller
         $netPrice = $data['net_price'] ?? ($totalPrice - $discount);
         $netPrice = max(0, round((float) $netPrice, 2));
         $keyHandoverStatus = (string) ($data['key_handover_status'] ?? 'not_handed_over');
-        if (!in_array($keyHandoverStatus, ['not_handed_over', 'handed_over', 'returned'], true)) {
+        if (! in_array($keyHandoverStatus, ['not_handed_over', 'handed_over', 'returned'], true)) {
             $keyHandoverStatus = 'not_handed_over';
         }
 
@@ -1035,7 +1053,7 @@ class ApartmentSaleController extends Controller
             'key_returned_at' => $data['key_returned_at'],
             'key_returned_by' => $data['key_returned_by'],
         ];
-        if ($actorId > 0) {
+        if ($actorId > 0 && ! $sale->exists) {
             $fillableData['user_id'] = $actorId;
         }
 
@@ -1058,7 +1076,7 @@ class ApartmentSaleController extends Controller
         $rows = $this->buildInstallments($sale, $data);
 
         Installment::query()->where('apartment_sale_id', $sale->id)->delete();
-        if (!empty($rows)) {
+        if (! empty($rows)) {
             Installment::query()->insert($rows);
         }
     }
@@ -1187,7 +1205,7 @@ class ApartmentSaleController extends Controller
 
     private function shouldReceiveImmediateFullPayment(array $validated, ApartmentSale $sale): bool
     {
-        return $sale->payment_type === 'full' && !empty($validated['receive_full_payment_now']);
+        return $sale->payment_type === 'full' && ! empty($validated['receive_full_payment_now']);
     }
 
     private function applyImmediateFullPayment(ApartmentSale $sale, array $validated, int $actorId): void
@@ -1205,7 +1223,7 @@ class ApartmentSaleController extends Controller
             ->lockForUpdate()
             ->first();
 
-        if (!$installment) {
+        if (! $installment) {
             throw ValidationException::withMessages([
                 'receive_full_payment_now' => 'Full-payment receivable could not be prepared for this sale.',
             ]);
@@ -1216,7 +1234,7 @@ class ApartmentSaleController extends Controller
         $scaledAmounts = $sale
             ? ApartmentSaleCustomerAmounts::installmentAmounts($sale, $sale->installments)
             : [];
-        $amountKey = $installment->id ? 'id:' . $installment->id : (!empty($installment->uuid) ? 'uuid:' . $installment->uuid : null);
+        $amountKey = $installment->id ? 'id:'.$installment->id : (! empty($installment->uuid) ? 'uuid:'.$installment->uuid : null);
         $total = $amountKey && array_key_exists($amountKey, $scaledAmounts)
             ? round((float) $scaledAmounts[$amountKey], 2)
             : round((float) ($installment->amount ?? 0), 2);
@@ -1226,7 +1244,7 @@ class ApartmentSaleController extends Controller
             return;
         }
 
-        $paidDate = !empty($validated['payment_date'])
+        $paidDate = ! empty($validated['payment_date'])
             ? CarbonImmutable::parse((string) $validated['payment_date'])->toDateString()
             : CarbonImmutable::parse((string) $sale->sale_date)->toDateString();
         $paymentMethod = trim((string) ($validated['payment_method'] ?? 'cash')) ?: 'cash';
@@ -1297,7 +1315,7 @@ class ApartmentSaleController extends Controller
         $sale->loadMissing('installments');
         $hasUnpaid = ApartmentSaleCustomerAmounts::hasUnpaidInstallments($sale, $sale->installments);
 
-        if (!$hasUnpaid) {
+        if (! $hasUnpaid) {
             if ($sale->status !== 'completed') {
                 $sale->status = 'completed';
                 $sale->save();
@@ -1405,7 +1423,8 @@ class ApartmentSaleController extends Controller
         $payload['apartment_uuid'] = $sale->apartment?->uuid;
         $payload['customer_uuid'] = $sale->customer?->uuid;
 
-        return [...$payload, ...$terminationData, ...$this->resolveSaleMutationState($sale), 'financial' => $financial];
+        return [...$payload, ...$terminationData, ...$this->resolveSaleMutationState($sale),
+            ...app(SaleRevenueService::class)->status($sale), 'financial' => $financial];
     }
 
     private function logPossessionAction(
@@ -1426,7 +1445,7 @@ class ApartmentSaleController extends Controller
 
     private function generateSaleId(int $id): string
     {
-        return 'SAL-' . str_pad((string) max(1, $id), 6, '0', STR_PAD_LEFT);
+        return 'SAL-'.str_pad((string) max(1, $id), 6, '0', STR_PAD_LEFT);
     }
 
     private function isSaleIdAvailable(string $saleId, int $currentId): bool
@@ -1459,10 +1478,10 @@ class ApartmentSaleController extends Controller
         $deedIssued = strtolower(trim((string) ($sale->deed_status ?? 'not_issued'))) === 'issued';
         $handoverStatus = strtolower(trim((string) ($sale->key_handover_status ?? 'not_handed_over')));
         $isTerminal = in_array($status, ['completed', 'cancelled', 'terminated', 'defaulted'], true);
-        $fullAccess = in_array($status, ['pending', 'active'], true) && !$hasPaidInstallments;
-        $limitedAccess = !$isTerminal && ($status === 'approved' || $hasPaidInstallments);
-        $editScope = $deedIssued ? 'none' : ($fullAccess ? 'full' : ($limitedAccess ? 'limited' : 'none'));
-        $canDelete = $editScope === 'full' || ($status === 'cancelled' && !$hasPaidInstallments && !$deedIssued);
+        $fullAccess = in_array($status, ['pending', 'active'], true) && ! $hasPaidInstallments;
+        $limitedAccess = ! $isTerminal && ($status === 'approved' || $hasPaidInstallments);
+        $editScope = ($deedIssued || $sale->revenue_journal_id) ? 'none' : ($fullAccess ? 'full' : ($limitedAccess ? 'limited' : 'none'));
+        $canDelete = $editScope === 'full' || ($status === 'cancelled' && ! $hasPaidInstallments && ! $deedIssued);
         $firstInstallmentPaid = $sale->payment_type === 'installment'
             ? Installment::query()
                 ->where('apartment_sale_id', $sale->id)
@@ -1470,8 +1489,8 @@ class ApartmentSaleController extends Controller
                 ->exists()
             : $status === 'completed';
         $canHandoverKey =
-            !$deedIssued &&
-            !in_array($status, ['cancelled', 'terminated', 'defaulted'], true) &&
+            ! $deedIssued &&
+            ! in_array($status, ['cancelled', 'terminated', 'defaulted'], true) &&
             $handoverStatus !== 'handed_over' &&
             $firstInstallmentPaid;
 
@@ -1525,6 +1544,7 @@ class ApartmentSaleController extends Controller
         $normalized = collect($rows)
             ->map(function ($row, int $index): array {
                 $item = is_array($row) ? $row : [];
+
                 return [
                     'installment_no' => max(1, (int) ($item['installment_no'] ?? ($index + 1))),
                     'due_date' => $this->toDateString($item['due_date'] ?? null) ?? now()->toDateString(),

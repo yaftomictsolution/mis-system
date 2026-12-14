@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSelector } from "react-redux";
 import RequirePermission from "@/components/auth/RequirePermission";
 import { Badge } from "@/components/ui/Badge";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -29,6 +30,8 @@ import {
   type SalaryPaymentInput,
 } from "@/modules/payroll/payroll.repo";
 import { notifyError } from "@/lib/notify";
+import { hasAnyRole } from "@/lib/permissions";
+import type { RootState } from "@/store/store";
 import { useLanguage } from "../../context/LanguageContext";
 
 type PayrollTab = "payments" | "advances";
@@ -54,6 +57,8 @@ type AdvanceFormState = {
   amount: string;
   reason: string;
   status: "pending" | "approved" | "partial_deducted" | "deducted" | "rejected";
+  account_id: string;
+  paid_at: string;
 };
 
 type PaymentFormState = {
@@ -103,6 +108,8 @@ function createEmptyAdvanceForm(): AdvanceFormState {
     amount: "",
     reason: "",
     status: "pending",
+    account_id: "",
+    paid_at: today(),
   };
 }
 
@@ -115,7 +122,7 @@ function createEmptyPaymentForm(): PaymentFormState {
     advance_deducted: "0",
     tax_percentage: "0",
     other_deductions: "0",
-    status: "draft",
+    status: "paid",
     account_id: "",
     paid_at: today(),
   };
@@ -127,6 +134,8 @@ function normalizeAdvanceForm(row: SalaryAdvanceRow): AdvanceFormState {
     amount: String(row.amount ?? 0),
     reason: row.reason ?? "",
     status: (row.status as AdvanceFormState["status"]) || "pending",
+    account_id: row.account_id ? String(row.account_id) : "",
+    paid_at: row.paid_at ? new Date(row.paid_at).toISOString().slice(0, 10) : today(),
   };
 }
 
@@ -149,7 +158,12 @@ function normalizePaymentForm(row: SalaryPaymentRow): PaymentFormState {
 
 export default function PayrollPage() {
   const { tr } = useLanguage();
+  const user = useSelector((state: RootState) => state.auth.user);
+  const isAdmin = hasAnyRole(user?.roles ?? [], "Admin");
+  const canPaySalary = isAdmin || Boolean(user?.permissions?.includes("payroll.pay"));
+  const canManageAdvance = isAdmin || Boolean(user?.permissions?.includes("payroll.advance"));
   const [tab, setTab] = useState<PayrollTab>("payments");
+  const canCreateForTab = tab === "payments" ? canPaySalary : canManageAdvance;
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [employees, setEmployees] = useState<EmployeeOption[]>([]);
@@ -188,7 +202,7 @@ export default function PayrollPage() {
       .sort((a, b) => a.label.localeCompare(b.label));
 
     const accountOptions = accountPage.items
-      .filter((item: AccountRow) => Number(item.id) > 0)
+      .filter((item: AccountRow) => Number(item.id) > 0 && String(item.status).toLowerCase() === "active")
       .map((item: AccountRow) => ({
         id: Number(item.id),
         uuid: item.uuid,
@@ -278,7 +292,7 @@ export default function PayrollPage() {
       }
 
       const nextEntities = new Set<PayrollSyncEntity>(touchedPayrollData);
-      if (nextEntities.has("salary_payments")) {
+      if (nextEntities.has("salary_payments") || nextEntities.has("salary_advances")) {
         nextEntities.add("accounts");
       }
 
@@ -352,6 +366,65 @@ export default function PayrollPage() {
   const selectedAdvanceEmployee = useMemo(
     () => employees.find((item) => String(item.id) === advanceForm.employee_id) ?? null,
     [advanceForm.employee_id, employees]
+  );
+
+  const selectedAdvanceCurrency = useMemo(
+    () => normalizeCurrency(editingAdvance?.currency_code ?? selectedAdvanceEmployee?.salaryCurrency ?? "USD"),
+    [editingAdvance?.currency_code, selectedAdvanceEmployee?.salaryCurrency]
+  );
+
+  const selectedAdvanceAccount = useMemo(
+    () => accounts.find((item) => String(item.id) === advanceForm.account_id) ?? null,
+    [accounts, advanceForm.account_id]
+  );
+
+  const advanceIsDisbursed = useMemo(
+    () => ["approved", "partial_deducted", "deducted"].includes(advanceForm.status),
+    [advanceForm.status]
+  );
+
+  const selectedAdvanceAccountCurrency = useMemo(
+    () => normalizeCurrency(selectedAdvanceAccount?.currency ?? "USD"),
+    [selectedAdvanceAccount]
+  );
+
+  const selectedAdvanceRateSnapshot = useMemo(() => {
+    if (!selectedAdvanceAccount) return null;
+    if (selectedAdvanceAccountCurrency === selectedAdvanceCurrency) return 1;
+    const rate = Number(activeExchangeRate?.rate ?? 0);
+    return rate > 0 ? rate : null;
+  }, [activeExchangeRate, selectedAdvanceAccount, selectedAdvanceAccountCurrency, selectedAdvanceCurrency]);
+
+  const selectedAdvanceAccountAmount = useMemo(() => {
+    if (!selectedAdvanceAccount) return null;
+    return convertAmountBetweenCurrencies(
+      Number(advanceForm.amount || 0),
+      selectedAdvanceCurrency,
+      selectedAdvanceAccountCurrency,
+      selectedAdvanceRateSnapshot
+    );
+  }, [advanceForm.amount, selectedAdvanceAccount, selectedAdvanceAccountCurrency, selectedAdvanceCurrency, selectedAdvanceRateSnapshot]);
+
+  const editingAdvanceRestoredAccountAmount = useMemo(() => {
+    if (!editingAdvance || !selectedAdvanceAccount) return 0;
+    if (!["approved", "partial_deducted", "deducted"].includes(editingAdvance.status)) return 0;
+    if (Number(editingAdvance.account_id ?? 0) !== Number(selectedAdvanceAccount.id)) return 0;
+    return Number(editingAdvance.advance_account_amount ?? editingAdvance.amount ?? 0);
+  }, [editingAdvance, selectedAdvanceAccount]);
+
+  const effectiveAdvanceAccountBalance = useMemo(
+    () => Number(selectedAdvanceAccount?.currentBalance ?? 0) + editingAdvanceRestoredAccountAmount,
+    [editingAdvanceRestoredAccountAmount, selectedAdvanceAccount?.currentBalance]
+  );
+
+  const advanceMissingExchangeRate = useMemo(
+    () => advanceIsDisbursed && Boolean(selectedAdvanceAccount) && selectedAdvanceAccountCurrency !== selectedAdvanceCurrency && selectedAdvanceRateSnapshot === null,
+    [advanceIsDisbursed, selectedAdvanceAccount, selectedAdvanceAccountCurrency, selectedAdvanceCurrency, selectedAdvanceRateSnapshot]
+  );
+
+  const advanceAccountBalanceInsufficient = useMemo(
+    () => advanceIsDisbursed && selectedAdvanceAccountAmount !== null && effectiveAdvanceAccountBalance < selectedAdvanceAccountAmount,
+    [advanceIsDisbursed, effectiveAdvanceAccountBalance, selectedAdvanceAccountAmount]
   );
 
   const selectedSalaryCurrency = useMemo(
@@ -527,12 +600,24 @@ export default function PayrollPage() {
     setSaving(true);
     setAdvanceFormError(null);
     try {
+      if (advanceIsDisbursed && !selectedAdvanceAccount) {
+        throw new Error("Payment account is required when a salary advance is disbursed.");
+      }
+      if (advanceMissingExchangeRate) {
+        throw new Error("No active USD to AFN exchange rate is available for the selected payment account.");
+      }
+      if (advanceAccountBalanceInsufficient) {
+        throw new Error("Selected account balance is smaller than the converted salary advance amount.");
+      }
+
       const payload: SalaryAdvanceInput = {
         employee_id: Number(advanceForm.employee_id),
         amount: Number(advanceForm.amount),
         currency_code: editingAdvance?.currency_code || selectedAdvanceEmployee?.salaryCurrency || "USD",
         reason: advanceForm.reason,
         status: advanceForm.status,
+        account_id: advanceForm.account_id ? Number(advanceForm.account_id) : null,
+        paid_at: advanceIsDisbursed ? advanceForm.paid_at : null,
       };
       if (editingAdvance?.uuid) {
         await salaryAdvanceUpdate(editingAdvance.uuid, payload);
@@ -546,7 +631,7 @@ export default function PayrollPage() {
     } finally {
       setSaving(false);
     }
-  }, [advanceForm, closeAdvanceForm, editingAdvance?.currency_code, editingAdvance?.uuid, loadLocal, saving, selectedAdvanceEmployee?.salaryCurrency, tr]);
+  }, [advanceAccountBalanceInsufficient, advanceForm, advanceIsDisbursed, advanceMissingExchangeRate, closeAdvanceForm, editingAdvance?.currency_code, editingAdvance?.uuid, loadLocal, saving, selectedAdvanceAccount, selectedAdvanceEmployee?.salaryCurrency, tr]);
 
   const submitPayment = useCallback(async () => {
     if (saving) return;
@@ -627,9 +712,21 @@ export default function PayrollPage() {
   const advanceColumns = useMemo<Column<SalaryAdvanceRow>[]>(
     () => [
       { key: "employee_name", label: tr("Employee"), render: (item) => <span className="font-semibold">{item.employee_name || "-"}</span> },
-      { key: "amount", label: tr("Amount"), render: (item) => money(Number(item.amount ?? 0)) },
-      { key: "deducted_amount", label: tr("Deducted"), render: (item) => money(Number(item.deducted_amount ?? 0)) },
-      { key: "remaining_amount", label: tr("Remaining"), render: (item) => <span className="font-semibold">{money(Number(item.remaining_amount ?? 0))}</span> },
+      { key: "amount", label: tr("Amount"), render: (item) => money(Number(item.amount ?? 0), item.currency_code || "USD") },
+      { key: "deducted_amount", label: tr("Deducted"), render: (item) => money(Number(item.deducted_amount ?? 0), item.currency_code || "USD") },
+      { key: "remaining_amount", label: tr("Remaining"), render: (item) => <span className="font-semibold">{money(Number(item.remaining_amount ?? 0), item.currency_code || "USD")}</span> },
+      {
+        key: "account_name",
+        label: tr("Paid From"),
+        render: (item) => <span>{item.account_name ? `${item.account_name} (${item.payment_currency_code || item.account_currency || "USD"})` : "-"}</span>,
+      },
+      {
+        key: "advance_account_amount",
+        label: tr("Account Debit"),
+        render: (item) => item.advance_account_amount !== null && item.advance_account_amount !== undefined
+          ? money(Number(item.advance_account_amount), item.payment_currency_code || item.account_currency || "USD")
+          : "-",
+      },
       { key: "reason", label: tr("Reason"), render: (item) => <span>{item.reason || "-"}</span> },
       {
         key: "status",
@@ -640,6 +737,7 @@ export default function PayrollPage() {
           </Badge>
         ),
       },
+      { key: "paid_at", label: tr("Paid At"), render: (item) => toDateLabel(item.paid_at) },
       { key: "updated_at", label: tr("Updated"), render: (item) => toDateLabel(item.updated_at) },
     ],
     [tr]
@@ -693,7 +791,7 @@ export default function PayrollPage() {
   );
 
   return (
-    <RequirePermission permission="payroll.view">
+    <RequirePermission permission={["payroll.view", "payroll.pay", "payroll.advance", "payroll.approve"]}>
       <div className="mx-auto max-w-[1600px] p-6 lg:p-8">
         <PageHeader title={tr("Payroll")} subtitle={tr("Manage salary payments and salary advances with online and offline sync")}>
           <div className="flex flex-wrap gap-2">
@@ -711,19 +809,21 @@ export default function PayrollPage() {
             >
               {tr("Salary Advances")}
             </button>
-            <button
-              type="button"
-              onClick={() => {
-                if (tab === "payments") {
-                  openPaymentCreate();
-                } else {
-                  openAdvanceCreate();
-                }
-              }}
-              className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-700"
-            >
-              {tab === "payments" ? tr("Create Salary Payment") : tr("Create Salary Advance")}
-            </button>
+            {canCreateForTab ? (
+              <button
+                type="button"
+                onClick={() => {
+                  if (tab === "payments") {
+                    openPaymentCreate();
+                  } else {
+                    openAdvanceCreate();
+                  }
+                }}
+                className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-700"
+              >
+                {tab === "payments" ? tr("Create Salary Payment") : tr("Create Salary Advance")}
+              </button>
+            ) : null}
           </div>
         </PageHeader>
 
@@ -750,8 +850,8 @@ export default function PayrollPage() {
               columns={paymentColumns}
               data={payments}
               loading={loading}
-              onEdit={openPaymentEdit}
-              onDelete={(row) => setPendingDelete({ type: "payments", row })}
+              onEdit={canPaySalary ? openPaymentEdit : undefined}
+              onDelete={canPaySalary ? (row) => setPendingDelete({ type: "payments", row }) : undefined}
               searchKeys={["employee_name", "period", "status", "user_name"]}
               pageSize={TABLE_PAGE_SIZE}
               compact
@@ -761,8 +861,8 @@ export default function PayrollPage() {
               columns={advanceColumns}
               data={advances}
               loading={loading}
-              onEdit={openAdvanceEdit}
-              onDelete={(row) => setPendingDelete({ type: "advances", row })}
+              onEdit={canManageAdvance ? openAdvanceEdit : undefined}
+              onDelete={canManageAdvance ? (row) => setPendingDelete({ type: "advances", row }) : undefined}
               searchKeys={["employee_name", "reason", "status", "user_name"]}
               pageSize={TABLE_PAGE_SIZE}
               compact
@@ -813,7 +913,41 @@ export default function PayrollPage() {
               ]}
               required
             />
+            <FormField
+              label={tr("Payment Account")}
+              type="select"
+              value={advanceForm.account_id}
+              onChange={(value) => setAdvanceForm((prev) => ({ ...prev, account_id: String(value) }))}
+              options={accountOptions}
+              placeholder={tr("Select account")}
+              required={advanceIsDisbursed}
+            />
+            <FormField
+              label={tr("Paid At")}
+              type="date"
+              value={advanceForm.paid_at}
+              onChange={(value) => setAdvanceForm((prev) => ({ ...prev, paid_at: String(value) }))}
+              required={advanceIsDisbursed}
+            />
           </div>
+          {selectedAdvanceAccount && (
+            <div className="rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700 dark:border-[#2a2a3e] dark:bg-[#0a0a0f] dark:text-slate-200">
+              {tr("Selected account balance:")} <span className="font-semibold">{money(selectedAdvanceAccount.currentBalance, selectedAdvanceAccount.currency)}</span>
+              {advanceIsDisbursed && selectedAdvanceAccountAmount !== null && (
+                <span className="ml-2">{tr("This advance will debit")} <span className="font-semibold">{money(selectedAdvanceAccountAmount, selectedAdvanceAccount.currency)}</span>.</span>
+              )}
+            </div>
+          )}
+          {advanceMissingExchangeRate && (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-200">
+              {tr("No active USD to AFN exchange rate is available for the selected payment account.")}
+            </div>
+          )}
+          {advanceAccountBalanceInsufficient && (
+            <div className="rounded-lg border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700 dark:border-red-500/20 dark:bg-red-500/10 dark:text-red-200">
+              {tr("Selected account balance is smaller than the converted salary advance amount.")}
+            </div>
+          )}
           <FormField
             label={tr("Reason")}
             type="textarea"

@@ -12,7 +12,7 @@ const MAX_PAGE_SIZE = 5000;
 const PULL_PAGE_SIZE = 200;
 const PROJECTS_CURSOR_KEY = "projects_sync_cursor";
 const PROJECTS_CLEANUP_KEY = "projects_last_cleanup_ms";
-const isValidationError = (status?: number) => status === 409 || status === 422;
+const isValidationError = (status?: number) => status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429;
 
 type Obj = Record<string, unknown>;
 

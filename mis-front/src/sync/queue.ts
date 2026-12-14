@@ -18,6 +18,10 @@ export async function enqueueSync(op: {
       await db.sync_queue.update(existing.id, {
         idempotency_key: crypto.randomUUID(),
         payload: op.payload,
+        attempt_count: 0,
+        last_status: null,
+        last_error: null,
+        last_attempt_at: null,
       });
     } else if (existing.action === "create" && op.action === "delete") {
       await db.sync_queue.delete(existing.id);
@@ -25,12 +29,20 @@ export async function enqueueSync(op: {
       await db.sync_queue.update(existing.id, {
         idempotency_key: crypto.randomUUID(),
         payload: op.payload,
+        attempt_count: 0,
+        last_status: null,
+        last_error: null,
+        last_attempt_at: null,
       });
     } else if (existing.action === "update" && op.action === "delete") {
       await db.sync_queue.update(existing.id, {
         idempotency_key: crypto.randomUUID(),
         action: "delete",
         payload: op.payload,
+        attempt_count: 0,
+        last_status: null,
+        last_error: null,
+        last_attempt_at: null,
       });
     } else if (existing.action === "delete" && op.action === "delete") {
       // Already queued as delete.
@@ -44,6 +56,10 @@ export async function enqueueSync(op: {
         payload: op.payload,
         rollback_snapshot: op.rollbackSnapshot ?? null,
         created_at: Date.now(),
+        attempt_count: 0,
+        last_status: null,
+        last_error: null,
+        last_attempt_at: null,
       });
     }
   } else {
@@ -56,6 +72,10 @@ export async function enqueueSync(op: {
       payload: op.payload,
       rollback_snapshot: op.rollbackSnapshot ?? null,
       created_at: Date.now(),
+      attempt_count: 0,
+      last_status: null,
+      last_error: null,
+      last_attempt_at: null,
     });
   }
 

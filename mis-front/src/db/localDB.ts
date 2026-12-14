@@ -1,5 +1,16 @@
 import Dexie, { Table } from "dexie";
 
+export type AccountingDraftRow = {
+  uuid: string;
+  owner: string;
+  path: string;
+  payload: Record<string, unknown>;
+  created_at: number;
+  last_error?: string | null;
+  last_error_status?: number;
+  last_attempt_at?: number;
+};
+
 export type ApiCacheRow = {
   key: string;
   data: unknown;
@@ -17,6 +28,10 @@ export type SyncQueueRow = {
   payload: unknown;
   rollback_snapshot?: unknown;
   created_at: number;
+  attempt_count?: number;
+  last_status?: number | null;
+  last_error?: string | null;
+  last_attempt_at?: number | null;
 };
 
 export type PendingAttachmentRow = {
@@ -28,6 +43,10 @@ export type PendingAttachmentRow = {
   file_size: number;
   file_blob: Blob;
   created_at: number;
+  attempt_count?: number;
+  last_status?: number | null;
+  last_error?: string | null;
+  last_attempt_at?: number | null;
 };
 
 export type PendingModuleOpRow = {
@@ -132,6 +151,9 @@ export type ApartmentRow = {
   apartment_image_thumb?: string | null;
   usage_type:string;
   block_number: string;
+  building_number?: string;
+  block_name?: string;
+  phase?: string;
   unit_number: string;
   floor_number: string;
   bedrooms: number;
@@ -188,6 +210,9 @@ export type ApartmentSaleRow = {
   approved_at?: number | null;
   net_price?: number;
   actual_net_revenue?: number;
+  revenue_recognition_status?: "recognized" | "awaiting_handover" | "accountant_review";
+  recognized_company_revenue?: number;
+  accounting_receivable?: number | null;
   deed_status?: "not_issued" | "eligible" | "issued";
   deed_issued_at?: number | null;
   deed_issued_by?: number | null;
@@ -288,6 +313,7 @@ export type ApartmentRentalRow = {
   contract_start: number;
   contract_end?: number | null;
   monthly_rent: number;
+  tax_withholding_applicable?: boolean;
   advance_months: number;
   advance_required_amount: number;
   advance_paid_amount: number;
@@ -355,6 +381,15 @@ export type SalaryAdvanceRow = {
   user_name?: string | null;
   reason?: string | null;
   status: string;
+  account_id?: number | null;
+  account_uuid?: string | null;
+  account_name?: string | null;
+  account_currency?: string | null;
+  account_transaction_uuid?: string | null;
+  payment_currency_code?: string | null;
+  exchange_rate_snapshot?: number | null;
+  advance_account_amount?: number | null;
+  paid_at?: number | null;
   updated_at: number;
   created_at?: number;
 };
@@ -463,16 +498,29 @@ export type ExpenseCategoryRow = {
   name: string;
   description?: string | null;
   is_active: boolean;
+  ledger_account_code?: string | null;
   updated_at: number;
   created_at?: number;
 };
 
 export type ExpenseRow = {
+  approval_status?: string;
+  evidence_uuids?: string[];
+  evidence_files?: Array<{ uuid: string; file_name: string; mime_type: string; size: number }>;
+  rejection_reason?: string | null;
   uuid: string;
   expense_number: string;
   expense_date: number;
   amount: number;
   currency_code: string;
+  account_id?: number | null;
+  account_uuid?: string | null;
+  account_name?: string | null;
+  account_currency?: string | null;
+  account_transaction_uuid?: string | null;
+  payment_currency_code?: string | null;
+  exchange_rate_snapshot?: number | null;
+  account_amount?: number | null;
   expense_category_uuid?: string | null;
   expense_category_name?: string | null;
   expense_description?: string | null;
@@ -541,6 +589,9 @@ export type VendorRow = {
   partner_type?: "supplier" | "contractor" | "subcontractor" | "service_provider" | "other" | null;
   phone?: string | null;
   email?: string | null;
+  taxpayer_id?: string | null;
+  has_valid_business_license?: boolean;
+  business_license_expires_at?: string | null;
   address?: string | null;
   status: string;
   updated_at: number;
@@ -818,6 +869,11 @@ export type PurchaseRequestItemRow = {
 };
 
 export type PurchaseRequestRow = {
+  procurement_review_required?: boolean;
+  procurement_review_current?: boolean;
+  procurement_reviewed_by?: number | null;
+  procurement_reviewed_at?: number | null;
+  accounting_order_status?: string | null;
   id?: number;
   uuid: string;
   request_no: string;
@@ -1077,6 +1133,7 @@ export class LocalDB extends Dexie {
   pending_attachments!: Table<PendingAttachmentRow, number>;
   session!: Table<SessionRow, number>;
   api_cache!: Table<ApiCacheRow, string>;
+  accounting_drafts!: Table<AccountingDraftRow, string>;
   customers!: Table<CustomerRow, string>;
   roles!: Table<RoleRow, string>;
   users!: Table<UserRow, string>;
@@ -2127,6 +2184,8 @@ export class LocalDB extends Dexie {
       admin_notifications: "&id, updated_at, read_at, category, created_at",
     });
 
+    this.version(35).stores({ accounting_drafts: "&uuid, owner, created_at" });
+    this.accounting_drafts = this.table("accounting_drafts");
     this.sync_queue = this.table("sync_queue");
     this.pending_module_ops = this.table("pending_module_ops");
     this.pending_attachments = this.table("pending_attachments");
@@ -2175,3 +2234,17 @@ export class LocalDB extends Dexie {
 }
 
 export const db = new LocalDB();
+
+let databaseOpenPromise: Promise<LocalDB> | null = null;
+
+export async function ensureLocalDatabaseOpen(): Promise<LocalDB> {
+  if (db.isOpen()) return db;
+
+  if (!databaseOpenPromise) {
+    databaseOpenPromise = db.open().then(() => db).finally(() => {
+      databaseOpenPromise = null;
+    });
+  }
+
+  return databaseOpenPromise;
+}

@@ -38,7 +38,7 @@ export default function ApartmentForm({
   onCancel,
   onSubmit,
 }: ApartmentFormProps) {
-  const { tr } = useLanguage();
+  const { tr, t } = useLanguage();
   const isEditing = mode === "edit";
   const buildingOptions = Array.from({ length: 26 }, (_, index) => {
     const letter = String.fromCharCode(65 + index);
@@ -112,6 +112,8 @@ export default function ApartmentForm({
                 options={buildingOptions}
                 placeholder="Select building"
               />
+              <FormField label={t("accounting.phase")} value={value.phase} onChange={(v) => onChange((p) => ({ ...p, phase: String(v) }))} />
+              <FormField label={t("accounting.block")} value={value.block_name} onChange={(v) => onChange((p) => ({ ...p, block_name: String(v) }))} />
               <FormField
                 label="Unit Number"
                 type="select"

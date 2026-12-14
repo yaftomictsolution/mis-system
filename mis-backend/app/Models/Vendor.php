@@ -18,9 +18,21 @@ class Vendor extends Model
         'partner_type',
         'phone',
         'email',
+        'taxpayer_id',
+        'has_valid_business_license',
+        'business_license_expires_at',
+        'tax_purchase_category',
         'address',
         'status',
     ];
+
+    protected function casts(): array
+    {
+        return [
+            'has_valid_business_license' => 'boolean',
+            'business_license_expires_at' => 'date',
+        ];
+    }
 
     public function materials(): HasMany
     {

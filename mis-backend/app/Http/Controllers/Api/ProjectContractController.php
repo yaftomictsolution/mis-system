@@ -9,6 +9,7 @@ use App\Models\User;
 use App\Services\ProjectContractService;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 
 class ProjectContractController extends Controller
@@ -17,8 +18,7 @@ class ProjectContractController extends Controller
 
     public function __construct(
         private readonly ProjectContractService $projectContracts,
-    ) {
-    }
+    ) {}
 
     public function index(Request $request): JsonResponse
     {
@@ -196,12 +196,12 @@ class ProjectContractController extends Controller
 
     public function store(Request $request): JsonResponse
     {
-        if (! $this->canManageContracts($request->user())) {
+        if (! $this->canManageContracts($request->user(), 'project_contracts.create')) {
             return response()->json(['message' => 'Only Admin or contract managers can manage project contracts.'], 403);
         }
 
         $data = $this->validateContract($request);
-        $uuid = trim((string) ($data['uuid'] ?? '')) ?: (string) \Illuminate\Support\Str::uuid();
+        $uuid = trim((string) ($data['uuid'] ?? '')) ?: (string) Str::uuid();
         $contract = $this->projectContracts->upsertContract($uuid, $data);
 
         return response()->json(['data' => $this->projectContracts->contractPayload($contract)], 201);
@@ -209,7 +209,7 @@ class ProjectContractController extends Controller
 
     public function update(Request $request, string $uuid): JsonResponse
     {
-        if (! $this->canManageContracts($request->user())) {
+        if (! $this->canManageContracts($request->user(), 'project_contracts.update')) {
             return response()->json(['message' => 'Only Admin or contract managers can manage project contracts.'], 403);
         }
 
@@ -221,7 +221,7 @@ class ProjectContractController extends Controller
 
     public function destroy(Request $request, string $uuid): JsonResponse
     {
-        if (! $this->canManageContracts($request->user())) {
+        if (! $this->canManageContracts($request->user(), 'project_contracts.delete')) {
             return response()->json(['message' => 'Only Admin or contract managers can manage project contracts.'], 403);
         }
 
@@ -249,7 +249,7 @@ class ProjectContractController extends Controller
         ]);
 
         $validated['contract_uuid'] = $uuid;
-        $paymentUuid = trim((string) ($validated['uuid'] ?? '')) ?: (string) \Illuminate\Support\Str::uuid();
+        $paymentUuid = trim((string) ($validated['uuid'] ?? '')) ?: (string) Str::uuid();
         $payment = $this->projectContracts->postPayment(
             $paymentUuid,
             $validated,
@@ -270,13 +270,13 @@ class ProjectContractController extends Controller
         return response()->json(['data' => $this->projectContracts->paymentPayload($payment)]);
     }
 
-    private function canManageContracts(?User $user): bool
+    private function canManageContracts(?User $user, string $permission): bool
     {
         if (! $user) {
             return false;
         }
 
-        return $user->hasRole('Admin') || $user->can('contracts.manage');
+        return $user->hasRole('Admin') || $user->can('contracts.manage') || $user->can($permission);
     }
 
     private function canPostContractPayments(?User $user): bool
@@ -285,11 +285,13 @@ class ProjectContractController extends Controller
             return false;
         }
 
-        return $user->hasRole('Admin') || $user->can('payments.approve');
+        return $user->hasRole('Admin') || $user->can('payments.approve') || $user->can('project_contracts.pay');
     }
 
     private function validateContract(Request $request, ?string $uuid = null): array
     {
+        $validationUuid = $uuid ?: trim((string) $request->input('uuid', ''));
+
         return $request->validate([
             'uuid' => ['nullable', 'uuid'],
             'contract_number' => [
@@ -297,7 +299,9 @@ class ProjectContractController extends Controller
                 'string',
                 'max:80',
                 Rule::unique('project_contracts', 'contract_number')->ignore(
-                    $uuid ? ProjectContract::withTrashed()->where('uuid', $uuid)->value('id') : null
+                    $validationUuid !== ''
+                        ? ProjectContract::withTrashed()->where('uuid', $validationUuid)->value('id')
+                        : null
                 ),
             ],
             'contract_role' => ['required', Rule::in(['main_contractor', 'subcontractor'])],

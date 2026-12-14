@@ -1,5 +1,4 @@
 ﻿import { db, type ApartmentSaleFinancialRow } from "@/db/localDB";
-import { accountTransactionsPullToLocal, accountsPullToLocal } from "@/modules/accounts/accounts.repo";
 import { api } from "@/lib/api";
 import { enqueueSync } from "@/sync/queue";
 import {
@@ -32,6 +31,7 @@ export type MunicipalityReceipt = {
   payment_date: string;
   amount: number;
   payment_method: string;
+  payment_source?: "customer_direct" | "legacy";
   account_id?: number | null;
   notes?: string | null;
   received_by?: number | null;
@@ -40,11 +40,11 @@ export type MunicipalityReceipt = {
 };
 
 export type MunicipalityReceiptInput = {
+  uuid?: string;
   amount: number;
   payment_date?: string;
   payment_method?: "cash" | "bank" | "transfer" | "cheque";
-  account_id: number;
-  receipt_no?: string;
+  receipt_no: string;
   notes?: string;
 };
 
@@ -103,6 +103,7 @@ function sanitizeReceipt(input: unknown): MunicipalityReceipt {
     payment_date: String(row.payment_date ?? ""),
     amount: toMoney(row.amount),
     payment_method: String(row.payment_method ?? "cash"),
+    payment_source: row.payment_source === "customer_direct" ? "customer_direct" : "legacy",
     account_id: row.account_id == null ? null : Number(row.account_id),
     notes: row.notes ? String(row.notes) : null,
     received_by: row.received_by ? Number(row.received_by) : null,
@@ -153,7 +154,7 @@ async function putCachedReceipts(saleUuid: string, receipts: MunicipalityReceipt
 
 function mergeReceipts(remote: MunicipalityReceipt[], local: MunicipalityReceipt[]): MunicipalityReceipt[] {
   const byUuid = new Map<string, MunicipalityReceipt>();
-  for (const receipt of [...remote, ...local]) {
+  for (const receipt of [...local, ...remote]) {
     if (!receipt.uuid) continue;
     byUuid.set(receipt.uuid, { ...byUuid.get(receipt.uuid), ...receipt });
   }
@@ -193,6 +194,8 @@ async function municipalityReceiptCreateLocal(
   saleUuid: string,
   input: MunicipalityReceiptInput
 ): Promise<{ receipt: MunicipalityReceipt; financial: ApartmentSaleFinancialRow | null; letter: MunicipalityLetter | null; apartmentStatus: string | null }> {
+  // Commit the receipt, local balance and outbox together, or none of them.
+  return db.transaction("rw", [db.api_cache, db.apartment_sale_financials, db.apartment_sales, db.installments, db.sync_queue], async () => {
   const normalizedSaleUuid = saleUuid.trim();
   const sale = await apartmentSaleGetLocal(normalizedSaleUuid);
   if (!sale) throw new Error("Apartment sale not found locally.");
@@ -208,27 +211,32 @@ async function municipalityReceiptCreateLocal(
   const currentFinancial =
     (await apartmentSaleFinancialGetLocal(normalizedSaleUuid)) ??
     (await apartmentSaleFinancialUpdateLocal(normalizedSaleUuid, {}, { queue: false }));
+  const receiptUuid = input.uuid || crypto.randomUUID();
+  if (!input.receipt_no.trim() || input.receipt_no.trim().length > 50) throw new Error("Enter the official municipality receipt number (maximum 50 characters).");
+  const cached = await getCachedReceipts(normalizedSaleUuid);
+  const existing = cached.find((row) => row.uuid === receiptUuid);
+  if (existing) return { receipt: existing, financial: currentFinancial, letter: await buildLocalLetter(normalizedSaleUuid), apartmentStatus: null };
+  if (cached.some((row) => row.receipt_no === input.receipt_no.trim())) throw new Error("This municipality receipt number is already recorded for this sale.");
   const remaining = toMoney(currentFinancial.remaining_municipality);
   const amount = toMoney(input.amount);
   if (amount <= 0) throw new Error("Amount must be greater than 0.");
   if (remaining <= 0) throw new Error("Municipality share is already settled for this sale.");
   if (amount > remaining) throw new Error("Amount cannot exceed remaining municipality share.");
 
-  const receiptUuid = crypto.randomUUID();
   const receipt = sanitizeReceipt({
     uuid: receiptUuid,
     apartment_sale_id: sale.id ?? 0,
-    receipt_no: input.receipt_no?.trim() || `MRC-OFF-${new Date().toISOString().slice(0, 10).replace(/-/g, "")}-${receiptUuid.slice(0, 6)}`,
+    receipt_no: input.receipt_no.trim(),
     payment_date: input.payment_date || new Date().toISOString().slice(0, 10),
     amount,
     payment_method: input.payment_method || "cash",
-    account_id: input.account_id,
+    account_id: null,
+    payment_source: "customer_direct",
     notes: input.notes ?? null,
     created_at: nowIso(),
     updated_at: nowIso(),
   });
 
-  const cached = await getCachedReceipts(normalizedSaleUuid);
   await putCachedReceipts(normalizedSaleUuid, mergeReceipts([receipt], cached));
 
   const financial = await apartmentSaleFinancialUpdateLocal(
@@ -253,7 +261,6 @@ async function municipalityReceiptCreateLocal(
       payment_date: receipt.payment_date,
       payment_method: receipt.payment_method,
       receipt_no: receipt.receipt_no,
-      account_id: receipt.account_id,
       notes: receipt.notes,
     },
   });
@@ -264,6 +271,7 @@ async function municipalityReceiptCreateLocal(
     letter,
     apartmentStatus: null,
   };
+  });
 }
 
 export async function municipalityLetterGet(saleUuid: string): Promise<MunicipalityLetter> {
@@ -318,13 +326,16 @@ export async function municipalityReceiptList(
     const data = asObj(res.data);
     const rows = Array.isArray(data.data) ? data.data : [];
     const remote = rows.map(sanitizeReceipt);
-    const merged = mergeReceipts(remote, cached);
-    const pendingOnly = cached.filter((item) => !remote.some((receipt) => receipt.uuid === item.uuid));
-    await putCachedReceipts(saleUuid, pendingOnly);
-    return merged;
+    // A receipt may have been created while this GET was in flight. Never
+    // replace that newer cache with the snapshot captured before the request.
+    return await db.transaction("rw", db.api_cache, async () => {
+      const merged = mergeReceipts(remote, await getCachedReceipts(saleUuid));
+      await putCachedReceipts(saleUuid, merged);
+      return merged;
+    });
   } catch (error) {
     if (getApiStatus(error) === undefined) {
-      return cached;
+      return getCachedReceipts(saleUuid);
     }
     throw new Error(getApiErrorMessage(error));
   }
@@ -334,13 +345,15 @@ export async function municipalityReceiptCreate(
   saleUuid: string,
   input: MunicipalityReceiptInput
 ): Promise<{ receipt: MunicipalityReceipt; financial: ApartmentSaleFinancialRow | null; letter: MunicipalityLetter | null; apartmentStatus: string | null }> {
+  // Preserve this ID if the server accepted the POST but its response was lost.
+  input = { ...input, uuid: input.uuid || crypto.randomUUID() };
+  if (!input.receipt_no.trim()) throw new Error("Enter the official municipality receipt number.");
   if (!isOnline()) {
     return municipalityReceiptCreateLocal(saleUuid, input);
   }
 
   try {
     const res = await api.post(`/api/apartment-sales/${saleUuid}/municipality-receipts`, input);
-    await Promise.all([accountsPullToLocal(), accountTransactionsPullToLocal()]);
     const root = asObj(res.data);
     const payload = asObj(root.data);
     const source = Object.keys(payload).length ? payload : root;
@@ -358,9 +371,11 @@ export async function municipalityReceiptCreate(
     if (normalizedFinancial?.sale_uuid) {
       await db.apartment_sale_financials.put(normalizedFinancial);
     }
+    const receipt = sanitizeReceipt(Object.keys(receiptPayload).length ? receiptPayload : source);
+    await putCachedReceipts(saleUuid, mergeReceipts([receipt], await getCachedReceipts(saleUuid)));
 
     return {
-      receipt: sanitizeReceipt(Object.keys(receiptPayload).length ? receiptPayload : source),
+      receipt,
       financial: normalizedFinancial,
       letter: source.letter ? sanitizeLetter(source.letter) : null,
       apartmentStatus: source.apartment_status ? String(source.apartment_status) : null,

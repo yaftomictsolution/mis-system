@@ -15,7 +15,7 @@ class StoreVendorRequest extends FormRequest
 
     public function rules(): array
     {
-        $routeUuid = trim((string) ($this->route('uuid') ?? ''));
+        $routeUuid = trim((string) ($this->route('uuid') ?? $this->input('uuid') ?? ''));
         $vendorId = null;
 
         if ($routeUuid !== '') {
@@ -28,6 +28,10 @@ class StoreVendorRequest extends FormRequest
             'partner_type' => ['nullable', Rule::in(['supplier', 'contractor', 'subcontractor', 'service_provider', 'other'])],
             'phone' => ['nullable', 'string', 'max:50'],
             'email' => ['nullable', 'email', 'max:255', Rule::unique('vendors', 'email')->ignore($vendorId)],
+            'taxpayer_id' => ['nullable', 'string', 'max:80'],
+            'has_valid_business_license' => ['nullable', 'boolean'],
+            'business_license_expires_at' => ['nullable', 'date_format:Y-m-d'],
+            'tax_purchase_category' => ['nullable', Rule::in(['goods', 'services', 'contractor', 'other'])],
             'address' => ['nullable', 'string'],
             'status' => ['nullable', Rule::in(['active', 'inactive'])],
         ];

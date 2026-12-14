@@ -31,7 +31,7 @@ const MATERIAL_REQUESTS_CURSOR_KEY = "material_requests_sync_cursor";
 const ASSET_REQUESTS_CURSOR_KEY = "asset_requests_sync_cursor";
 const MATERIAL_REQUESTS_CLEANUP_KEY = "material_requests_last_cleanup_ms";
 const ASSET_REQUESTS_CLEANUP_KEY = "asset_requests_last_cleanup_ms";
-const isValidationError = (status?: number) => status === 409 || status === 422;
+const isValidationError = (status?: number) => status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429;
 
 type Obj = Record<string, unknown>;
 

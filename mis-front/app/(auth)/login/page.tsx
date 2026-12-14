@@ -8,7 +8,18 @@ import { computeCredHash } from "@/lib/crypto";
 import { findOfflineAccount } from "@/store/auth/offlineAccounts";
 import { isOfflineAccessExpired, isOfflineSystemBlocked } from "@/modules/offline-policy/offline-policy.repo";
 import { runSyncOnce } from "@/sync/syncEngine";
-import { ArrowRight, Building2, Eye, EyeOff, LockKeyhole, Mail } from "lucide-react";
+import { ArrowRight, Building2, Eye, EyeOff, FolderKanban, Globe2, Landmark, LoaderCircle, LockKeyhole, Mail, Moon, Sun } from "lucide-react";
+import { useTheme } from "../../context/ThemeContext";
+import { useLanguage } from "../../context/LanguageContext";
+import styles from "./login.module.css";
+
+const loginErrorKeys: Record<string, string> = {
+  "Invalid credentials.": "invalidCredentials",
+  "Login failed": "loginFailed",
+  "Offline login failed": "offlineFailed",
+  "No offline credentials stored": "offlineCredentialsMissing",
+  "Offline access expired. Internet connection is required.": "offlineExpired",
+};
 
 function normalizeRedirectPath(raw: string | null): string | null {
   if (!raw) return null;
@@ -62,6 +73,10 @@ function LoginPageContent() {
   const searchParams = useSearchParams();
   const dispatch = useDispatch<AppDispatch>();
   const { status, error } = useSelector((s: RootState) => s.auth);
+  const { toggleTheme } = useTheme();
+  const { isDari, setLanguage, t, tr } = useLanguage();
+  const text = (key: string) => t(`authLogin.${key}`);
+  const errorMessage = error ? (loginErrorKeys[error] ? text(loginErrorKeys[error]) : tr(error)) : null;
   const redirectTarget = normalizeRedirectPath(searchParams.get("redirect"));
 
   const [email, setEmail] = useState("");
@@ -69,7 +84,7 @@ function LoginPageContent() {
   const [showPassword, setShowPassword] = useState(false);
 
   const rejectLogin = (message: string) => {
-    dispatch({ type: "auth/login/rejected", payload: message });
+    dispatch({ type: "auth/login/rejected", payload: { message, allowOfflineFallback: false } });
   };
 
   const saveSession = (token: string, user: unknown) => {
@@ -197,83 +212,118 @@ function LoginPageContent() {
   };
 
   return (
-    <main className="min-h-screen relative overflow-hidden bg-slate-100 dark:bg-[#0a0a0f] flex items-center justify-center p-4">
-      <div className="pointer-events-none absolute inset-0 bg-[radial-gradient(circle_at_15%_20%,rgba(59,130,246,0.15),transparent_35%),radial-gradient(circle_at_85%_80%,rgba(16,185,129,0.16),transparent_32%)]" />
+    <main className={styles.page} data-testid="login-page" data-no-auto-translate="true">
+      <header className={styles.header}>
+        <div className={styles.brand}>
+          <span className={styles.brandMark}><Building2 size={22} aria-hidden="true" /></span>
+          <div><p className={styles.brandName} dir="ltr">MIS SYSTEM</p><p className={styles.brandNote}>{text("brandNote")}</p></div>
+        </div>
+        <div className={styles.controls}>
+          <button type="button" className={styles.languageButton} onClick={() => setLanguage(isDari ? "en" : "dari")} aria-label={text(isDari ? "switchEnglish" : "switchDari")}>
+            <Globe2 size={16} aria-hidden="true" /><span>{isDari ? "English" : "دری"}</span>
+          </button>
+          <button type="button" className={styles.iconButton} onClick={toggleTheme} aria-label={text("toggleTheme")} title={text("toggleTheme")}>
+            <Sun size={18} className={styles.themeSun} aria-hidden="true" /><Moon size={18} className={styles.themeMoon} aria-hidden="true" />
+          </button>
+        </div>
+      </header>
 
-      <div className="w-full max-w-md relative z-10">
-        <div className="bg-white dark:bg-[#12121a] border border-slate-200 dark:border-[#2a2a3e] rounded-2xl shadow-xl p-6 sm:p-8">
-          <div className="flex items-center gap-3 mb-6">
-            <span className="h-10 w-10 rounded-xl bg-blue-600 text-white flex items-center justify-center shadow-lg shadow-blue-500/30">
-              <Building2 className="h-5 w-5" />
-            </span>
-            <div>
-              <p className="text-xs uppercase tracking-[0.16em] text-slate-500">MIS Front</p>
-              <h1 className="text-xl font-bold text-slate-900 dark:text-white">Sign in</h1>
-            </div>
+      <div className={styles.workspace}>
+        <aside className={styles.showcase} aria-labelledby="login-introduction">
+          <p className={styles.eyebrow}>{text("eyebrow")}</p>
+          <h2 id="login-introduction">{text("headline")}<br /><span>{text("headlineAccent")}</span></h2>
+          <p className={styles.introduction}>{text("introduction")}</p>
+          <div className={styles.blueprint} aria-hidden="true">
+            <svg viewBox="0 0 420 220" fill="none">
+              <path d="M38 28H382M38 20V36M382 20V36M24 42V194M16 42H32M16 194H32" className={styles.dimensions} />
+              <path d="M50 46H368V188H50V46ZM50 130H154M154 46V96M154 120V188M154 146H240M240 46V146M264 146H368M296 46V146" strokeWidth="3" />
+              <path d="M154 96A24 24 0 0 1 178 120H154M240 146A24 24 0 0 1 264 122V146" className={styles.dimensions} />
+              <path d="M68 62H130V106H68V62ZM78 62V106M120 62V106M180 62H214V98H180V62ZM310 62H352V112H310V62ZM318 70H344V104H318V70ZM72 146H126V170H72V146ZM182 160H226V176H182V160ZM290 166H350M290 174H350M290 182H350" strokeWidth="1.5" />
+              <path d="M88 46H118M180 46H214M322 46H350M50 80V106M368 84V116M88 188H120M186 188H216" className={styles.windows} strokeWidth="5" />
+              <circle cx="202" cy="117" r="5" className={styles.planMarker} />
+            </svg>
+            <span className={styles.planCaption}><span />{text("planCaption")}</span>
           </div>
+          <div className={styles.features}>
+            <span><Building2 size={16} aria-hidden="true" />{text("properties")}</span>
+            <span><Landmark size={16} aria-hidden="true" />{text("finance")}</span>
+            <span><FolderKanban size={16} aria-hidden="true" />{text("projects")}</span>
+          </div>
+        </aside>
 
-          <form className="space-y-4" onSubmit={handleSubmit}>
-            <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-slate-600 dark:text-slate-300">Email</span>
-              <span className="relative block">
-                <Mail className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+        <section className={styles.formPanel} aria-labelledby="login-title">
+          <div className={styles.formHeading}>
+            <span className={styles.formMark}><LockKeyhole size={21} aria-hidden="true" /></span>
+            <p className={styles.eyebrow}>{text("workspace")}</p>
+            <h1 id="login-title">{text("welcome")}</h1>
+            <p>{text("signInHint")}</p>
+          </div>
+          <form className={styles.form} onSubmit={handleSubmit} aria-busy={status === "loading"}>
+            <div className={styles.field}>
+              <label htmlFor="login-email">{text("email")}</label>
+              <div className={styles.inputWrap}>
+                <Mail size={17} aria-hidden="true" />
                 <input
+                  id="login-email"
+                  name="email"
                   type="email"
+                  autoComplete="username"
+                  autoCapitalize="none"
+                  spellCheck={false}
+                  dir="ltr"
                   required
                   placeholder="you@company.com"
-                  className="w-full rounded-lg border border-slate-200 dark:border-[#2a2a3e] bg-white dark:bg-[#1a1a2e] h-11 pl-10 pr-3 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
+                  aria-describedby={error ? "login-error" : undefined}
+                  disabled={status === "loading"}
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                 />
-              </span>
-            </label>
+              </div>
+            </div>
 
-            <label className="block space-y-1.5">
-              <span className="text-xs font-medium text-slate-600 dark:text-slate-300">Password</span>
-              <span className="relative block">
-                <LockKeyhole className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
+            <div className={styles.field}>
+              <label htmlFor="login-password">{text("password")}</label>
+              <div className={styles.inputWrap}>
+                <LockKeyhole size={17} aria-hidden="true" />
                 <input
+                  id="login-password"
+                  name="password"
                   type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
+                  dir="ltr"
                   required
-                  placeholder="Enter your password"
-                  className="w-full rounded-lg border border-slate-200 dark:border-[#2a2a3e] bg-white dark:bg-[#1a1a2e] h-11 pl-10 pr-10 text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-blue-500/30 focus:border-blue-500"
+                  placeholder={text("passwordPlaceholder")}
+                  aria-describedby={error ? "login-error" : undefined}
+                  disabled={status === "loading"}
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                 />
-
                 <button
                   type="button"
                   onClick={() => setShowPassword((current) => !current)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600 dark:hover:text-slate-200"
-                  aria-label={showPassword ? 'Hide password' : 'Show password'}
+                  className={styles.passwordToggle}
+                  aria-label={text(showPassword ? "hidePassword" : "showPassword")}
+                  aria-pressed={showPassword}
                 >
-                  {showPassword ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                  {showPassword ? <EyeOff size={17} aria-hidden="true" /> : <Eye size={17} aria-hidden="true" />}
                 </button>
-              </span>
-            </label>
-
-            <div className="flex items-center justify-between text-xs">
-              <label className="inline-flex items-center gap-2 text-slate-500 dark:text-slate-400">
-                <input type="checkbox" className="rounded border-slate-300 dark:border-[#2a2a3e]" />
-                Remember me
-              </label>
-              <button type="button" className="text-blue-600 hover:text-blue-700 dark:text-blue-400 dark:hover:text-blue-300 font-medium">
-                Forgot password
-              </button>
+              </div>
             </div>
-            {error && <div className="text-sm text-red-600 mb-2">{error}</div>}
-
+            {errorMessage && <div id="login-error" className={styles.error} role="alert">{errorMessage}</div>}
             <button
               type="submit"
-              className="w-full h-11 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-sm font-semibold transition-colors flex items-center justify-center gap-2 shadow-lg shadow-blue-500/25"
+              className={styles.submit}
               disabled={status === "loading"}
             >
-              {status === "loading" ? "Signing in..." : "Sign in"}
-              <ArrowRight className="h-4 w-4" />
+              {status === "loading" ? <LoaderCircle size={18} className={styles.spinner} aria-hidden="true" /> : null}
+              {text(status === "loading" ? "signingIn" : "signIn")}
+              {status !== "loading" ? <ArrowRight size={17} className={styles.submitArrow} aria-hidden="true" /> : null}
             </button>
           </form>
-        </div>
+          <div className={styles.offlineNote}><LockKeyhole size={16} aria-hidden="true" /><p>{text("offlineNote")}</p></div>
+        </section>
       </div>
+      <footer className={styles.footer}>{text("footer")}</footer>
     </main>
   );
 }
@@ -281,15 +331,14 @@ function LoginPageContent() {
 export default function LoginPage() {
   return (
     <Suspense
-      fallback={
-        <main className="flex min-h-screen items-center justify-center bg-slate-100 p-4 dark:bg-[#0a0a0f]">
-          <div className="rounded-2xl border border-slate-200 bg-white px-6 py-4 text-sm text-slate-500 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a] dark:text-slate-300">
-            Loading login...
-          </div>
-        </main>
-      }
+      fallback={<LoginLoading />}
     >
       <LoginPageContent />
     </Suspense>
   );
+}
+
+function LoginLoading() {
+  const { t } = useLanguage();
+  return <main className={styles.loading} role="status"><LoaderCircle size={20} className={styles.spinner} aria-hidden="true" />{t("authLogin.loading")}</main>;
 }

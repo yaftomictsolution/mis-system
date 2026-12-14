@@ -5,6 +5,7 @@ import { AlertTriangle, Database, RefreshCw, Search, Trash2 } from "lucide-react
 import { api } from "@/lib/api";
 import { notifyError, notifySuccess } from "@/lib/notify";
 import { useLanguage } from "../../../app/context/LanguageContext";
+import FullSystemResetPanel from "@/components/account/FullSystemResetPanel";
 
 type ManagedModuleKey =
   | "customers"
@@ -532,7 +533,7 @@ export default function DataManagementPanel() {
     } finally {
       setLoading(false);
     }
-  }, []);
+  }, [tr]);
 
   useEffect(() => {
     void loadRecords(moduleKey);
@@ -608,6 +609,8 @@ export default function DataManagementPanel() {
 
   return (
     <div className="space-y-6">
+      <FullSystemResetPanel />
+
       <div className="border-b border-slate-200 pb-4 dark:border-[#2a2a3e]">
         <h3 className="text-lg font-semibold text-slate-900 dark:text-white">{tr("Data Management")}</h3>
         <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">

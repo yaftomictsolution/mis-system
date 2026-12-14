@@ -5,6 +5,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import RequirePermission from "@/components/auth/RequirePermission";
 import { Badge } from "@/components/ui/Badge";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { AccountingRequestLauncher } from "@/components/accounting/AccountingRequestLauncher";
 import { DocumentPreviewModal } from "@/components/documents/DocumentPreviewModal";
 import { DocumentsTable } from "@/components/documents/DocumentsTable";
 import ApartmentSaleFinancialPanel, {
@@ -15,7 +16,7 @@ import ApartmentSaleFinancialPanel, {
   type FinancialFormData,
   type ReceiptFormData,
 } from "@/components/apartment-sales/ApartmentSaleFinancialPanel";
-import type { AccountRow, ApartmentSaleFinancialRow, ApartmentSaleRow, InstallmentRow } from "@/db/localDB";
+import type { ApartmentSaleFinancialRow, ApartmentSaleRow, InstallmentRow } from "@/db/localDB";
 import { subscribeAppEvent } from "@/lib/appEvents";
 import { notifyError, notifySuccess } from "@/lib/notify";
 import {
@@ -28,7 +29,6 @@ import {
   apartmentSaleFinancialUpdateLocal,
 } from "@/modules/apartment-sale-financials/apartment-sale-financials.repo";
 import { installmentsListLocal, installmentsPullToLocal } from "@/modules/installments/installments.repo";
-import { accountsListLocal, accountsPullToLocal } from "@/modules/accounts/accounts.repo";
 import {
   municipalityLetterGenerate,
   municipalityLetterGet,
@@ -39,7 +39,6 @@ import {
 } from "@/modules/apartment-sale-financials/municipality-workflow.repo";
 import { documentDelete, documentUpload, documentsListByReferenceLocal, type SystemDocumentRow } from "@/modules/documents/documents.repo";
 
-const COMPANY_SHARE_RATIO = 0.85;
 
 function toMoney(value: number): number {
   const n = Number(value);
@@ -74,8 +73,8 @@ function prepareMunicipalityReceiptAttachment(receipt: MunicipalityReceipt, file
 function toCompanyInstallmentRow(item: InstallmentRow): CompanyInstallmentPaymentRow {
   const installmentAmount = toMoney(item.amount ?? 0);
   const paidAmount = toMoney(item.paid_amount ?? 0);
-  const companyShareAmount = toMoney(installmentAmount * COMPANY_SHARE_RATIO);
-  const companySharePaid = toMoney(paidAmount * COMPANY_SHARE_RATIO);
+  const companyShareAmount = installmentAmount;
+  const companySharePaid = paidAmount;
   const companyShareRemaining = toMoney(Math.max(0, companyShareAmount - companySharePaid));
 
   return {
@@ -108,7 +107,6 @@ export default function ApartmentSaleFinancialScreen({ saleUuid }: { saleUuid: s
   const [receiptSaving, setReceiptSaving] = useState(false);
   const [receiptError, setReceiptError] = useState<string | null>(null);
   const [receiptForm, setReceiptForm] = useState<ReceiptFormData>(createEmptyReceiptForm());
-  const [accountOptions, setAccountOptions] = useState<Array<{ value: string; label: string }>>([]);
   const [companyInstallmentRows, setCompanyInstallmentRows] = useState<CompanyInstallmentPaymentRow[]>([]);
   const [companyInstallmentLoading, setCompanyInstallmentLoading] = useState(false);
   const [deedIssuing, setDeedIssuing] = useState(false);
@@ -124,22 +122,6 @@ export default function ApartmentSaleFinancialScreen({ saleUuid }: { saleUuid: s
     return row;
   }, [saleUuid]);
 
-  const loadAccountOptions = useCallback(async () => {
-    const accountPage = await accountsListLocal({ page: 1, pageSize: 500 });
-    setAccountOptions(
-      accountPage.items
-        .filter((item: AccountRow) => Number(item.id) > 0 && item.status === "active")
-        .map((item: AccountRow) => ({
-          value: String(item.id),
-          label: `${item.name} (${item.currency}) - ${new Intl.NumberFormat("en-US", {
-            style: "currency",
-            currency: String(item.currency || "USD").toUpperCase(),
-            maximumFractionDigits: 2,
-          }).format(Number(item.current_balance ?? 0))}`,
-        }))
-        .sort((a, b) => a.label.localeCompare(b.label))
-    );
-  }, []);
 
   const loadSaleAttachments = useCallback(async (saleRow?: ApartmentSaleRow | null) => {
     const targetSale = saleRow ?? (saleUuid ? await apartmentSaleGetLocal(saleUuid) : null);
@@ -239,9 +221,8 @@ export default function ApartmentSaleFinancialScreen({ saleUuid }: { saleUuid: s
     setLoadError(null);
     try {
       try {
-        await Promise.all([apartmentSalePullToLocal(), installmentsPullToLocal(), accountsPullToLocal()]);
+        await Promise.all([apartmentSalePullToLocal(), installmentsPullToLocal()]);
       } catch {}
-      await loadAccountOptions();
       const row = await loadSaleLocal();
       if (!row) {
         setLoadError("Sale not found.");
@@ -251,7 +232,7 @@ export default function ApartmentSaleFinancialScreen({ saleUuid }: { saleUuid: s
     } finally {
       setLoading(false);
     }
-  }, [loadAccountOptions, loadFinancialEditor, loadSaleAttachments, loadSaleLocal, saleUuid]);
+  }, [loadFinancialEditor, loadSaleAttachments, loadSaleLocal, saleUuid]);
 
   useEffect(() => {
     void refresh();
@@ -262,7 +243,6 @@ export default function ApartmentSaleFinancialScreen({ saleUuid }: { saleUuid: s
       void (async () => {
         const row = await loadSaleLocal();
         if (!row) return;
-        await loadAccountOptions();
         await Promise.all([loadFinancialEditor({ soft: true }), loadSaleAttachments(row)]);
       })();
     };
@@ -276,7 +256,7 @@ export default function ApartmentSaleFinancialScreen({ saleUuid }: { saleUuid: s
       unsubscribeSales();
       window.removeEventListener("sync:complete", reload as EventListener);
     };
-  }, [loadAccountOptions, loadFinancialEditor, loadSaleAttachments, loadSaleLocal]);
+  }, [loadFinancialEditor, loadSaleAttachments, loadSaleLocal]);
 
   const deedStatus = useMemo(() => String(sale?.deed_status ?? "not_issued").trim().toLowerCase(), [sale?.deed_status]);
   const workflowBlockedReason = useMemo(() => {
@@ -458,9 +438,8 @@ export default function ApartmentSaleFinancialScreen({ saleUuid }: { saleUuid: s
       setReceiptError(`Amount cannot exceed remaining municipality (${remainingMunicipality.toFixed(2)}).`);
       return false;
     }
-    const accountId = Number(receiptForm.account_id);
-    if (!Number.isFinite(accountId) || accountId <= 0) {
-      setReceiptError("Payment account is required.");
+    if (!receiptForm.receipt_no.trim()) {
+      setReceiptError("Enter the official municipality receipt number.");
       return false;
     }
 
@@ -471,8 +450,7 @@ export default function ApartmentSaleFinancialScreen({ saleUuid }: { saleUuid: s
         amount,
         payment_date: receiptForm.payment_date,
         payment_method: receiptForm.payment_method,
-        account_id: accountId,
-        receipt_no: receiptForm.receipt_no.trim() || undefined,
+        receipt_no: receiptForm.receipt_no.trim(),
         notes: receiptForm.notes.trim() || undefined,
       });
       setReceiptRows((prev) => [saved.receipt, ...prev]);
@@ -563,6 +541,12 @@ export default function ApartmentSaleFinancialScreen({ saleUuid }: { saleUuid: s
           </div>
         ) : (
           <div className="space-y-6">
+            {sale.id && <div className="flex flex-wrap gap-2">
+              {sale.sale_kind === "resale" && deedStatus !== "issued" && <AccountingRequestLauncher kind="resale_terms" source={{ apartment_sale_id: sale.id }} sourceLabel={sale.sale_id || sale.uuid} />}
+              {deedStatus !== "issued" && sale.status !== "cancelled" && <AccountingRequestLauncher kind="sale_cancellation" source={{ apartment_sale_id: sale.id }} sourceLabel={sale.sale_id || sale.uuid} />}
+              {sale.status === "cancelled" && <AccountingRequestLauncher kind="customer_refund" source={{ apartment_sale_id: sale.id }} sourceLabel={sale.sale_id || sale.uuid} />}
+              {sale.sale_kind === "resale" && deedStatus === "issued" && <AccountingRequestLauncher kind="resale_seller_payment" source={{ apartment_sale_id: sale.id }} sourceLabel={sale.sale_id || sale.uuid} />}
+            </div>}
             <ApartmentSaleFinancialPanel
               open
               financialLoading={financialLoading}
@@ -599,7 +583,9 @@ export default function ApartmentSaleFinancialScreen({ saleUuid }: { saleUuid: s
               onPrintLetter={handleLetterPrint}
               receiptForm={receiptForm}
               receiptRows={receiptRows}
-              accountOptions={accountOptions}
+              revenueStatus={sale?.revenue_recognition_status}
+              recognizedRevenue={sale?.recognized_company_revenue}
+              accountingReceivable={sale?.accounting_receivable}
               receiptLoading={receiptLoading}
               receiptSaving={receiptSaving}
               receiptError={receiptError}

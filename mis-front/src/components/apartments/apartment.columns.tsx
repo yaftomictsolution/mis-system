@@ -4,7 +4,6 @@ import { Badge } from "@/components/ui/Badge";
 import type { Column } from "@/components/ui/DataTable";
 import type { ApartmentStatus } from "@/components/apartments/apartment.types";
 import { ApartmentRow } from "@/db/localDB";
-import { resolveOfflineImageSrc } from "@/lib/imageThumb";
 
 const statusColor: Record<ApartmentStatus, "blue" | "purple" | "amber" | "emerald"> = {
   available: "emerald",
@@ -29,26 +28,6 @@ const statusLabel = (status: ApartmentStatus): string => {
 
 export function createApartmentColumns(tr: (text: string) => string): Column<ApartmentRow>[] {
   return [
-  {
-    key: "apartment_image_url",
-    label: "Image",
-    render: (item) => {
-      const imageSrc = resolveOfflineImageSrc(item);
-      const fallback = item.apartment_code?.slice(0, 2).toUpperCase() || "--";
-
-      return imageSrc ? (
-        <img
-          src={imageSrc}
-          alt={item.apartment_code}
-          className="h-12 w-12 rounded-xl border border-slate-200 object-cover shadow-sm dark:border-[#2a2a3e]"
-        />
-      ) : (
-        <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-slate-200 text-xs font-bold text-slate-600 dark:bg-[#2a2a3e] dark:text-slate-300">
-          {fallback}
-        </div>
-      );
-    },
-  },
   {
     key: "project_name",
     label: "Project",

@@ -28,8 +28,7 @@ class MaterialRequestController extends Controller
     public function __construct(
         private readonly MaterialStockService $materialStocks,
         private readonly InventoryRequestApprovalAlertService $approvalAlerts
-    ) {
-    }
+    ) {}
 
     public function index(Request $request): JsonResponse
     {
@@ -134,7 +133,7 @@ class MaterialRequestController extends Controller
 
         $created = false;
         if (! $materialRequest) {
-            $materialRequest = new MaterialRequest();
+            $materialRequest = new MaterialRequest;
             $materialRequest->uuid = $incomingUuid !== '' ? $incomingUuid : (string) Str::uuid();
             $materialRequest->request_no = $this->nextRequestNo();
             $materialRequest->requested_at = now();
@@ -640,7 +639,12 @@ class MaterialRequestController extends Controller
             return true;
         }
 
-        if (! $user->hasRole('ProjectManager') && ! $user->can('inventory.request')) {
+        if (
+            ! $user->hasRole('ProjectManager')
+            && ! $user->can('inventory.request')
+            && ! $user->can('material_requests.create')
+            && ! $user->can('material_requests.update')
+        ) {
             return false;
         }
 
@@ -682,11 +686,11 @@ class MaterialRequestController extends Controller
 
     private function nextRequestNo(): string
     {
-        return 'MR-' . str_pad((string) ((int) MaterialRequest::withTrashed()->max('id') + 1), 6, '0', STR_PAD_LEFT);
+        return 'MR-'.str_pad((string) ((int) MaterialRequest::withTrashed()->max('id') + 1), 6, '0', STR_PAD_LEFT);
     }
 
     private function nextIssueReceiptNo(): string
     {
-        return 'MIR-' . str_pad((string) ((int) MaterialRequest::withTrashed()->whereNotNull('issue_receipt_no')->count() + 1), 6, '0', STR_PAD_LEFT);
+        return 'MIR-'.str_pad((string) ((int) MaterialRequest::withTrashed()->whereNotNull('issue_receipt_no')->count() + 1), 6, '0', STR_PAD_LEFT);
     }
 }

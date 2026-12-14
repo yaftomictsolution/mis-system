@@ -1,7 +1,8 @@
 "use client";
 
 import { useState, useMemo, useCallback, useEffect } from "react";
-import RequireAdmin from "@/components/auth/RequireAdmin";
+import { useSelector } from "react-redux";
+import RequirePermission from "@/components/auth/RequirePermission";
 import { DataTable, type Column } from "@/components/ui/DataTable";
 import { PageHeader } from "@/components/ui/PageHeader";
 import { Plus } from "lucide-react";
@@ -18,6 +19,8 @@ import {
   userRoleDelete,
 } from "@/modules/userRoles/userRoles.repo";
 import { useLanguage } from "../../context/LanguageContext";
+import { hasAnyRole } from "@/lib/permissions";
+import type { RootState } from "@/store/store";
 
 
 const LOCAL_LIST_PAGE_SIZE = 200;
@@ -27,6 +30,10 @@ const PERMISSION_PREVIEW_LIMIT = 3;
 
 export default function UserRolesPage() {
   const { tr } = useLanguage();
+  const user = useSelector((state: RootState) => state.auth.user);
+  const isAdmin = hasAnyRole(user?.roles ?? [], "Admin");
+  const canCreate = isAdmin || Boolean(user?.permissions?.includes("roles.create"));
+  const canUpdate = isAdmin || Boolean(user?.permissions?.includes("roles.update"));
   const [data, setData] = useState<RoleRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [permissionOptions, setPermissionOptions] = useState<string[]>([]);
@@ -225,27 +232,29 @@ export default function UserRolesPage() {
   );
 
   return (
-    <RequireAdmin>
+    <RequirePermission permission={["roles.view", "roles.create", "roles.update"]}>
       <div className="mx-auto max-w-[1600px] p-4 sm:p-6 lg:p-8">
         <PageHeader title={tr("User Roles")} subtitle={tr("Create role and assign permissions")}>
-          <button
-            type="button"
-            onClick={() => {
-              setCurrent({ name: "", permissions: [] });
-              setFormError(null);
-              void loadPermissionOptions();
-              setIsModalOpen(true);
-            }}
-            className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 font-medium text-white shadow-lg shadow-blue-500/20 transition-colors hover:bg-blue-700 sm:w-auto"
-          >
-            <Plus size={18} /> {tr("Add Role")}
-          </button>
+          {canCreate ? (
+            <button
+              type="button"
+              onClick={() => {
+                setCurrent({ name: "", permissions: [] });
+                setFormError(null);
+                void loadPermissionOptions();
+                setIsModalOpen(true);
+              }}
+              className="flex w-full items-center justify-center gap-2 rounded-lg bg-blue-600 px-4 py-2 font-medium text-white shadow-lg shadow-blue-500/20 transition-colors hover:bg-blue-700 sm:w-auto"
+            >
+              <Plus size={18} /> {tr("Add Role")}
+            </button>
+          ) : null}
         </PageHeader>
         <DataTable
           columns={columns}
           data={data}
           loading={loading}
-          onEdit={(item) => {
+          onEdit={canUpdate ? (item) => {
             setFormError(null);
             setCurrent({
               ...item,
@@ -253,11 +262,11 @@ export default function UserRolesPage() {
             });
             void loadPermissionOptions();
             setIsModalOpen(true);
-          }}
-          onDelete={(item) => {
+          } : undefined}
+          onDelete={canUpdate ? (item) => {
             setCurrent(item);
             setIsDeleteOpen(true);
-          }}
+          } : undefined}
           searchKeys={["name", "permissions"]}
           pageSize={TABLE_PAGE_SIZE}
           mobileStack
@@ -372,6 +381,6 @@ export default function UserRolesPage() {
           </div>
         </Modal>
       </div>
-    </RequireAdmin>
+    </RequirePermission>
   );
 }

@@ -26,7 +26,7 @@ const HISTORY_CURSOR_KEY = "employee_salary_histories_sync_cursor";
 const ADVANCES_CLEANUP_KEY = "salary_advances_last_cleanup_ms";
 const PAYMENTS_CLEANUP_KEY = "salary_payments_last_cleanup_ms";
 const HISTORY_CLEANUP_KEY = "employee_salary_histories_last_cleanup_ms";
-const isValidationError = (status?: number) => status === 409 || status === 422;
+const isValidationError = (status?: number) => status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429;
 
 type Obj = Record<string, unknown>;
 
@@ -51,6 +51,8 @@ export type SalaryAdvanceInput = {
   reason?: string | null;
   status?: string;
   user_id?: number | null;
+  account_id?: number | null;
+  paid_at?: string | null;
 };
 
 export type SalaryPaymentInput = {
@@ -301,6 +303,21 @@ function sanitizeAdvance(input: unknown): SalaryAdvanceRow {
     user_name: trimOrNull(record.user_name, 255),
     reason: trimOrNull(record.reason, 5000),
     status: normalizeAdvanceStatus(record.status),
+    account_id: record.account_id === null || record.account_id === undefined ? null : toId(record.account_id),
+    account_uuid: trimOrNull(record.account_uuid, 100),
+    account_name: trimOrNull(record.account_name, 255),
+    account_currency: trimOrNull(record.account_currency, 10),
+    account_transaction_uuid: trimOrNull(record.account_transaction_uuid, 100),
+    payment_currency_code: trimOrNull(record.payment_currency_code, 10),
+    exchange_rate_snapshot:
+      record.exchange_rate_snapshot === null || record.exchange_rate_snapshot === undefined
+        ? null
+        : Number(Number(record.exchange_rate_snapshot).toFixed(6)),
+    advance_account_amount:
+      record.advance_account_amount === null || record.advance_account_amount === undefined
+        ? null
+        : toMoney(record.advance_account_amount),
+    paid_at: toNullableTs(record.paid_at),
     created_at: toTs(record.created_at ?? record.updated_at),
     updated_at: toTs(record.updated_at ?? record.created_at),
   };
@@ -419,6 +436,10 @@ function validateAdvanceInput(input: SalaryAdvanceInput): void {
   if (advanceCurrency && !["USD", "AFN"].includes(advanceCurrency)) {
     throw new Error("Advance currency must be USD or AFN.");
   }
+  const status = normalizeAdvanceStatus(input.status);
+  if (["approved", "partial_deducted", "deducted"].includes(status) && (!Number.isFinite(input.account_id) || Number(input.account_id) <= 0)) {
+    throw new Error("Payment account is required when a salary advance is disbursed.");
+  }
 }
 
 function validatePaymentInput(input: SalaryPaymentInput): void {
@@ -467,6 +488,8 @@ function toAdvancePayload(input: SalaryAdvanceInput): Obj {
     reason: trimOrNull(input.reason, 5000),
     status: normalizeAdvanceStatus(input.status),
     user_id: input.user_id ?? null,
+    account_id: input.account_id ?? null,
+    paid_at: input.paid_at ? new Date(input.paid_at).toISOString() : null,
   };
 }
 
@@ -1037,17 +1060,60 @@ async function buildPaymentCurrencySnapshot(
   };
 }
 
+async function buildAdvanceCurrencySnapshot(
+  accountId: number | null | undefined,
+  amount: number,
+  advanceCurrencyCode: string
+): Promise<Pick<SalaryAdvanceRow, "account_uuid" | "account_name" | "account_currency" | "payment_currency_code" | "exchange_rate_snapshot" | "advance_account_amount">> {
+  if (!accountId || accountId <= 0) {
+    return {
+      account_uuid: null,
+      account_name: null,
+      account_currency: null,
+      payment_currency_code: null,
+      exchange_rate_snapshot: null,
+      advance_account_amount: null,
+    };
+  }
+
+  const account = await getAccountSnapshot(accountId);
+  if (!account) {
+    throw new Error("Selected payment account is unavailable.");
+  }
+
+  const accountCurrency = normalizeCurrency(account.currency ?? "USD");
+  const advanceCurrency = normalizeCurrency(advanceCurrencyCode ?? "USD");
+  const activeRate = advanceCurrency === accountCurrency ? null : await getActiveExchangeRateSnapshot();
+  const rateSnapshot = advanceCurrency === accountCurrency ? 1 : Number(activeRate?.rate ?? 0) || null;
+  const convertedAmount = convertAmountBetweenCurrencies(amount, advanceCurrency, accountCurrency, rateSnapshot);
+
+  return {
+    account_uuid: account.uuid,
+    account_name: account.name,
+    account_currency: account.currency ?? accountCurrency,
+    payment_currency_code: accountCurrency,
+    exchange_rate_snapshot: rateSnapshot !== null ? roundRate(rateSnapshot) : null,
+    advance_account_amount: convertedAmount !== null ? roundMoney(convertedAmount) : null,
+  };
+}
+
 export async function salaryAdvanceCreate(input: SalaryAdvanceInput): Promise<SalaryAdvanceRow> {
   validateAdvanceInput(input);
 
   const uuid = crypto.randomUUID();
   const payload = toAdvancePayload(input);
   const decorated = await getEmployeeDecorators(input.employee_id);
+  const currencySnapshot = await buildAdvanceCurrencySnapshot(
+    input.account_id ?? null,
+    Number(payload.amount ?? 0),
+    String(payload.currency_code ?? "USD")
+  );
   const row = sanitizeAdvance({
     id: deriveIdFromUuid(uuid),
     uuid,
     ...payload,
     ...decorated,
+    ...currencySnapshot,
     deducted_amount: 0,
     remaining_amount: toMoney(input.amount),
     created_at: Date.now(),
@@ -1071,7 +1137,7 @@ export async function salaryAdvanceCreate(input: SalaryAdvanceInput): Promise<Sa
     const response = await api.post("/api/salary-advances", { uuid, ...payload });
     const saved = sanitizeAdvance(obj(response.data).data ?? row);
     await db.salary_advances.put(saved);
-    await salaryAdvancesPullToLocal();
+    await Promise.all([salaryAdvancesPullToLocal(), accountsPullToLocal(), accountTransactionsPullToLocal()]);
     notifySuccess("Salary advance created successfully.");
     return saved;
   } catch (error: unknown) {
@@ -1104,10 +1170,16 @@ export async function salaryAdvanceUpdate(uuid: string, input: SalaryAdvanceInpu
   }
 
   const payload = toAdvancePayload(input);
+  const currencySnapshot = await buildAdvanceCurrencySnapshot(
+    input.account_id ?? null,
+    Number(payload.amount ?? 0),
+    String(payload.currency_code ?? existing.currency_code ?? "USD")
+  );
   const updated = await decorateAdvance(
     sanitizeAdvance({
       ...existing,
       ...payload,
+      ...currencySnapshot,
       updated_at: Date.now(),
     })
   );
@@ -1131,7 +1203,7 @@ export async function salaryAdvanceUpdate(uuid: string, input: SalaryAdvanceInpu
     const response = await api.put(`/api/salary-advances/${uuid}`, payload);
     const saved = sanitizeAdvance(obj(response.data).data ?? updated);
     await db.salary_advances.put(saved);
-    await salaryAdvancesPullToLocal();
+    await Promise.all([salaryAdvancesPullToLocal(), accountsPullToLocal(), accountTransactionsPullToLocal()]);
     notifySuccess("Salary advance updated successfully.");
     return saved;
   } catch (error: unknown) {
@@ -1169,6 +1241,7 @@ export async function salaryAdvanceDelete(uuid: string): Promise<void> {
 
   try {
     await api.delete(`/api/salary-advances/${uuid}`);
+    await Promise.all([accountsPullToLocal(), accountTransactionsPullToLocal()]);
     notifySuccess("Salary advance deleted successfully.");
   } catch {
     notifyInfo("Salary advance deleted locally. Server sync will retry later.");

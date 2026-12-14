@@ -11,6 +11,12 @@ class PurchaseRequest extends Model
 {
     use SoftDeletes;
 
+    public function procurementFingerprint(): string
+    {
+        return hash('sha256', json_encode([$this->project_id, $this->warehouse_id, $this->vendor_id,
+            $this->items()->orderBy('uuid')->get(['uuid', 'item_kind', 'material_id', 'asset_name', 'quantity_requested', 'estimated_unit_price'])->toArray()]));
+    }
+
     protected $fillable = [
         'uuid',
         'request_no',
@@ -41,6 +47,8 @@ class PurchaseRequest extends Model
     ];
 
     protected $casts = [
+        'procurement_review_required' => 'boolean',
+        'procurement_reviewed_at' => 'datetime',
         'request_type' => 'string',
         'source_material_request_id' => 'integer',
         'project_id' => 'integer',

@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Plus } from "lucide-react";
 import Link from "next/link";
+import { useSelector } from "react-redux";
 import RequirePermission from "@/components/auth/RequirePermission";
 import CustomerForm, { type CustomerFormValues } from "@/components/customers/CustomerForm";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -20,6 +21,8 @@ import {
   customerUpdate,
 } from "@/modules/customers/customers.repo";
 import { resolveOfflineImageSrc } from "@/lib/imageThumb";
+import { hasAnyRole } from "@/lib/permissions";
+import type { RootState } from "@/store/store";
 
 const LOCAL_LIST_PAGE_SIZE = 200;
 const TABLE_PAGE_SIZE = 10;
@@ -113,6 +116,10 @@ function buildCustomerInitialValues(current: Partial<CustomerItem>): Partial<Cus
 }
 
 export default function CustomersPage() {
+  const user = useSelector((state: RootState) => state.auth.user);
+  const isAdmin = hasAnyRole(user?.roles ?? [], "Admin");
+  const canCreate = isAdmin || Boolean(user?.permissions?.includes("customers.create"));
+  const canUpdate = isAdmin || Boolean(user?.permissions?.includes("customers.update"));
   const [data, setData] = useState<CustomerItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [isModalOpen, setIsModalOpen] = useState(false);
@@ -235,33 +242,35 @@ export default function CustomersPage() {
   }, [current.uuid, refresh]);
 
   return (
-    <RequirePermission permission="customers.view">
+    <RequirePermission permission={["customers.view", "customers.create", "customers.update"]}>
       <div className="mx-auto max-w-[1600px] p-6 lg:p-8">
       <PageHeader title="Customers" subtitle="Manage client relationships and profiles">
-        <button
-          type="button"
-          onClick={() => {
-            setCurrent({});
-            setIsModalOpen(true);
-          }}
-          className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors font-medium shadow-lg shadow-blue-500/20"
-        >
-          <Plus size={18} /> Add Customer
-        </button>
+        {canCreate ? (
+          <button
+            type="button"
+            onClick={() => {
+              setCurrent({});
+              setIsModalOpen(true);
+            }}
+            className="flex items-center gap-2 px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg transition-colors font-medium shadow-lg shadow-blue-500/20"
+          >
+            <Plus size={18} /> Add Customer
+          </button>
+        ) : null}
       </PageHeader>
 
         <DataTable
           columns={columns}
           data={data} 
           loading={loading}
-          onEdit={(item) => {
+          onEdit={canUpdate ? (item) => {
             setCurrent(item);
             setIsModalOpen(true);
-          }}
-          onDelete={(item) => {
+          } : undefined}
+          onDelete={canUpdate ? (item) => {
             setCurrent(item);
             setIsDeleteOpen(true);
-          }}
+          } : undefined}
           searchKeys={["name", "email", "phone", "representative_name", "representative_phone", "representative_relationship"]}
           pageSize={TABLE_PAGE_SIZE}
         />

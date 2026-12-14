@@ -408,8 +408,8 @@ export default function ApartmentSaleDeedPrintView({
         }
       `}</style>
 
-      <div className="min-h-screen bg-[#ece7df] p-3 print:bg-white print:p-0">
-        <div className="mx-auto mb-4 flex max-w-[900px] items-center justify-between gap-3 print:hidden">
+      <div className="min-h-screen overflow-x-auto bg-[#ece7df] p-3 print:min-h-0 print:overflow-visible print:bg-white print:p-0">
+        <div className="mx-auto mb-4 flex max-w-[900px] flex-wrap items-center justify-between gap-3 print:hidden">
           <div className="text-right">
             <div className="text-lg text-slate-900" style={{ fontFamily: FONT_STACK_BOLD, fontWeight: 700 }}>
               {isDari ? "سند توزیع آپارتمان" : "Apartment Ownership Deed"}

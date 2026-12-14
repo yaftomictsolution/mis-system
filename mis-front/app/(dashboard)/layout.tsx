@@ -1,6 +1,8 @@
 "use client";
 import { useEffect } from 'react'
-import { useDispatch } from 'react-redux'
+import { useDispatch, useSelector } from 'react-redux'
+import { MotionConfig } from 'framer-motion'
+import type { RootState } from '@/store/store'
 import { setMobile } from '../../src/store/uiSlice'
 import AuthGate from "@/components/auth/AuthGate";
 import Sidebar from "@/components/layout/Sidebar";
@@ -12,6 +14,7 @@ import { usePrecacheRoutes } from "@/pwa/usePrecacheRoutes";
 export default function DashboardLayout({ children }: { children: React.ReactNode }) {
   
   const dispatch = useDispatch()
+  const { isMobile, sidebarOpen } = useSelector((state: RootState) => state.ui)
   useAutoSync();
   useOfflinePolicyGuard();
   usePrecacheRoutes();
@@ -26,16 +29,16 @@ export default function DashboardLayout({ children }: { children: React.ReactNod
 
   return (
     <AuthGate>
-      <div
+      <MotionConfig reducedMotion="user"><div
         data-dashboard-i18n-root
-        className="dashboard-shell flex h-screen w-full bg-slate-50 dark:bg-[#0a0a0f] text-slate-900 dark:text-slate-200 font-sans overflow-hidden selection:bg-blue-500/30 transition-colors duration-300"
+        className="dashboard-shell flex h-dvh w-full font-sans overflow-hidden selection:bg-emerald-500/20 transition-colors duration-300"
       >
         <Sidebar />
-        <div className="flex-1 flex flex-col min-w-0 overflow-hidden relative">
+        <div inert={isMobile && sidebarOpen ? true : undefined} className="dashboard-content flex-1 flex flex-col min-w-0 overflow-hidden relative">
           <TopNav />
           <main className="dashboard-main flex-1 overflow-y-auto scrollbar-thin scrollbar-thumb-slate-200 dark:scrollbar-thumb-[#2a2a3e] scrollbar-track-transparent">{children}</main>
         </div>
-      </div>
+      </div></MotionConfig>
     </AuthGate>
   );
 }

@@ -31,7 +31,7 @@ const MAX_PAGE_SIZE = 500;
 const PULL_PAGE_SIZE = 200;
 const PURCHASE_REQUESTS_CURSOR_KEY = "purchase_requests_sync_cursor";
 const PURCHASE_REQUESTS_CLEANUP_KEY = "purchase_requests_last_cleanup_ms";
-const isValidationError = (status?: number) => status === 409 || status === 422;
+const isValidationError = (status?: number) => status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429;
 
 type Obj = Record<string, unknown>;
 
@@ -448,6 +448,11 @@ function sanitizePurchaseRequest(input: unknown): PurchaseRequestRow {
     payment_account_name: trimOrNull(record.payment_account_name, 255),
     payment_account_currency: trimOrNull(record.payment_account_currency, 10),
     payment_account_transaction_id: toNullableId(record.payment_account_transaction_id),
+    accounting_order_status: trimOrNull(record.accounting_order_status, 50),
+    procurement_review_required: record.procurement_review_required === true,
+    procurement_review_current: record.procurement_review_current === true,
+    procurement_reviewed_by: toNullableId(record.procurement_reviewed_by),
+    procurement_reviewed_at: toNullableTs(record.procurement_reviewed_at),
     payment_amount:
       record.payment_amount === null || record.payment_amount === undefined || String(record.payment_amount).trim() === ""
         ? null
@@ -916,6 +921,21 @@ export async function purchaseRequestDelete(uuid: string): Promise<void> {
     notifySuccess("Purchase request deleted successfully.");
   } catch {
     notifyInfo("Purchase request deleted locally. Server sync will retry later.");
+  }
+}
+
+export async function purchaseRequestReview(uuid: string): Promise<PurchaseRequestRow> {
+  if (!isOnline()) throw new Error("Procurement review requires an online connection.");
+  try {
+    const response = await api.post(`${purchaseRequestsConfig.endpoint}/${uuid}/review`);
+    const saved = await decoratePurchaseRequest(sanitizePurchaseRequest(obj(response.data).data));
+    await db.purchase_requests.put(saved);
+    notifySuccess("Procurement check completed. A different approver can now approve this request.");
+    return saved;
+  } catch (error: unknown) {
+    const message = getApiErrorMessage(error);
+    notifyError(message);
+    throw new Error(message);
   }
 }
 

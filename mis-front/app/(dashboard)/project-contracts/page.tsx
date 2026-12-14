@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useSelector } from "react-redux";
 import { BriefcaseBusiness, CreditCard, FileText, Landmark, Plus, ReceiptText } from "lucide-react";
 import RequirePermission from "@/components/auth/RequirePermission";
 import { DocumentFileDropzone } from "@/components/documents/DocumentFileDropzone";
@@ -10,6 +11,7 @@ import { DataTable, type Column } from "@/components/ui/DataTable";
 import { FormField } from "@/components/ui/FormField";
 import { Modal } from "@/components/ui/modal";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { AccountingRequestLauncher } from "@/components/accounting/AccountingRequestLauncher";
 import type {
   AccountRow,
   ApartmentRow,
@@ -23,6 +25,8 @@ import type {
 import { subscribeAppEvent } from "@/lib/appEvents";
 import { formatMoney, normalizeCurrency } from "@/lib/currency";
 import { notifyError, notifySuccess } from "@/lib/notify";
+import { hasAnyRole } from "@/lib/permissions";
+import type { RootState } from "@/store/store";
 import { accountsListLocal } from "@/modules/accounts/accounts.repo";
 import { apartmentsListLocal } from "@/modules/apartments/apartments.repo";
 import { vendorsListLocal } from "@/modules/inventories/inventories.repo";
@@ -216,7 +220,21 @@ function InfoCard({ icon, label, value, hint }: { icon: ReactNode; label: string
 }
 
 export default function ProjectContractsPage() {
-  const { tr } = useLanguage();
+  const { tr, t } = useLanguage();
+  const user = useSelector((state: RootState) => state.auth.user);
+  const isAdmin = hasAnyRole(user?.roles ?? [], "Admin");
+  const canCreateContract = isAdmin || Boolean(
+    user?.permissions?.some((permission) => ["contracts.manage", "project_contracts.create"].includes(permission)),
+  );
+  const canUpdateContract = isAdmin || Boolean(
+    user?.permissions?.some((permission) => ["contracts.manage", "project_contracts.update"].includes(permission)),
+  );
+  const canDeleteContract = isAdmin || Boolean(
+    user?.permissions?.some((permission) => ["contracts.manage", "project_contracts.delete"].includes(permission)),
+  );
+  const canPostPayment = isAdmin || Boolean(
+    user?.permissions?.some((permission) => ["payments.approve", "project_contracts.pay"].includes(permission)),
+  );
   const [loading, setLoading] = useState(true);
   const [contracts, setContracts] = useState<ProjectContractRow[]>([]);
   const [payments, setPayments] = useState<ProjectContractPaymentRow[]>([]);
@@ -489,12 +507,20 @@ export default function ProjectContractsPage() {
           <p className="mt-1 text-sm text-slate-700 dark:text-slate-300">{row.scope_description || "-"}</p>
         </div>
         <div className="flex flex-wrap gap-2">
-          <button type="button" onClick={() => openPayment(row)} className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700">
-            {tr("Post Contractor Payment")}
-          </button>
-          <button type="button" onClick={() => openEdit(row)} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-white dark:border-[#2a2a3e] dark:text-slate-200 dark:hover:bg-[#12121a]">
-            {tr("Edit Contract")}
-          </button>
+          {row.id && row.currency_code === "USD" && ["active", "completed"].includes(row.status) && <>
+            {row.status === "active" && <AccountingRequestLauncher kind="contractor_advance" source={{ contract_id: row.id }} sourceLabel={row.contract_number} />}
+            <AccountingRequestLauncher kind="contractor_bill" source={{ contract_id: row.id }} sourceLabel={row.contract_number} />
+            <AccountingRequestLauncher kind="contractor_payment" source={{ contract_id: row.id }} sourceLabel={row.contract_number} />
+            <AccountingRequestLauncher kind="retention_release" source={{ contract_id: row.id }} sourceLabel={row.contract_number} />
+          </>}
+          {canPostPayment ? (
+            <a href="/accounting?tab=operations" className="rounded-lg bg-emerald-600 px-3 py-2 text-xs font-semibold text-white hover:bg-emerald-700">{t("accounting.operations")}</a>
+          ) : null}
+          {canUpdateContract ? (
+            <button type="button" onClick={() => openEdit(row)} className="rounded-lg border border-slate-300 px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-white dark:border-[#2a2a3e] dark:text-slate-200 dark:hover:bg-[#12121a]">
+              {tr("Edit Contract")}
+            </button>
+          ) : null}
         </div>
         <div className="grid gap-4 lg:grid-cols-2">
           <div>
@@ -511,7 +537,7 @@ export default function ProjectContractsPage() {
                     </div>
                     <div className="text-right">
                       <div className="text-sm font-semibold text-slate-900 dark:text-white">{money(payment.amount, payment.currency_code)}</div>
-                      {payment.status !== "void" && (
+                      {canPostPayment && payment.status !== "void" && payment.payment_method !== "approved_accounting_request" && (
                         <button type="button" onClick={() => setPendingVoidPayment(payment)} className="text-xs font-medium text-red-600 hover:underline">
                           {tr("Void")}
                         </button>
@@ -536,7 +562,9 @@ export default function ProjectContractsPage() {
                     </div>
                     <div className="flex gap-2">
                       <button type="button" onClick={() => downloadAttachment(attachment)} className="text-xs font-medium text-blue-600 hover:underline">{tr("Download")}</button>
-                      <button type="button" onClick={() => deleteAttachment(row.uuid, attachment.id)} className="text-xs font-medium text-red-600 hover:underline">{tr("Delete")}</button>
+                      {canUpdateContract ? (
+                        <button type="button" onClick={() => deleteAttachment(row.uuid, attachment.id)} className="text-xs font-medium text-red-600 hover:underline">{tr("Delete")}</button>
+                      ) : null}
                     </div>
                   </div>
                 ))
@@ -549,16 +577,18 @@ export default function ProjectContractsPage() {
   };
 
   return (
-    <RequirePermission permission={["projects.view", "accounts.view"]}>
+    <RequirePermission permission={["project_contracts.view", "project_contracts.create", "project_contracts.update", "project_contracts.delete", "project_contracts.pay", "contracts.manage", "payments.approve"]}>
       <div className="mx-auto max-w-[1600px] p-6 lg:p-8">
         <PageHeader
           title="Project Contracts"
           subtitle="Manage contractor and subcontractor agreements with finance, payable, expense, and project reporting visibility."
         >
-          <button type="button" onClick={openCreate} className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-blue-700">
-            <Plus size={16} />
-            {tr("Create Project Contract")}
-          </button>
+          {canCreateContract ? (
+            <button type="button" onClick={openCreate} className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-blue-700">
+              <Plus size={16} />
+              {tr("Create Project Contract")}
+            </button>
+          ) : null}
         </PageHeader>
 
         <div className="mt-6 grid gap-4 md:grid-cols-2 xl:grid-cols-4">
@@ -576,8 +606,8 @@ export default function ProjectContractsPage() {
             searchable
             expandableRows
             renderExpandedRow={renderExpanded}
-            onEdit={openEdit}
-            onDelete={setPendingDelete}
+            onEdit={canUpdateContract ? openEdit : undefined}
+            onDelete={canDeleteContract ? setPendingDelete : undefined}
             searchKeys={["contract_number", "contractor_name", "project_name", "township_name", "apartment_code", "scope_description", "status"]}
             pageSize={10}
             mobileStack

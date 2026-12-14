@@ -1,11 +1,13 @@
 <?php
 
+use App\Http\Middleware\BlockWritesDuringSystemReset;
+use App\Http\Middleware\RequireAnyPermission;
 use App\Http\Middleware\RestrictCustomerInternalApiAccess;
-use Illuminate\Foundation\Application;
+use Illuminate\Auth\AuthenticationException;
 use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
-use Illuminate\Auth\AuthenticationException;
 use Illuminate\Http\Request;
 
 return Application::configure(basePath: dirname(__DIR__))
@@ -16,8 +18,11 @@ return Application::configure(basePath: dirname(__DIR__))
         health: '/up',
     )
     ->withMiddleware(function (Middleware $middleware): void {
+        $middleware->append(BlockWritesDuringSystemReset::class);
+
         $middleware->alias([
             'internal.user.only' => RestrictCustomerInternalApiAccess::class,
+            'any.permission' => RequireAnyPermission::class,
         ]);
 
         $middleware->redirectGuestsTo(function (Request $request): ?string {
@@ -25,7 +30,7 @@ return Application::configure(basePath: dirname(__DIR__))
                 return null;
             }
 
-            return rtrim((string) env('APP_FRONTEND_URL', 'https://app.yaftom.com'), '/') . '/login';
+            return rtrim((string) env('APP_FRONTEND_URL', 'https://app.yaftom.com'), '/').'/login';
         });
     })
     ->withSchedule(function (Schedule $schedule): void {

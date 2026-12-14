@@ -15,7 +15,7 @@ class StoreCompanyAssetRequest extends FormRequest
 
     public function rules(): array
     {
-        $routeUuid = trim((string) ($this->route('uuid') ?? ''));
+        $routeUuid = trim((string) ($this->route('uuid') ?? $this->input('uuid') ?? ''));
         $assetId = null;
 
         if ($routeUuid !== '') {

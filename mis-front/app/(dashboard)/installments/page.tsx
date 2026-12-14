@@ -10,6 +10,7 @@ import { FormField } from "@/components/ui/FormField";
 import { Modal } from "@/components/ui/modal";
 import type { InstallmentRow } from "@/db/localDB";
 import type { RootState } from "@/store/store";
+import { hasAnyRole } from "@/lib/permissions";
 import { accountsListLocal, accountsPullToLocal } from "@/modules/accounts/accounts.repo";
 import {
   installmentPay,
@@ -112,8 +113,9 @@ const emptyPayState = (): PayFormState => ({
 });
 
 export default function InstallmentsPage() {
-  const permissions = useSelector((s: RootState) => s.auth.user?.permissions ?? []);
-  const canPayInstallments = permissions.includes("installments.pay");
+  const user = useSelector((s: RootState) => s.auth.user);
+  const permissions = user?.permissions ?? [];
+  const canPayInstallments = hasAnyRole(user?.roles ?? [], "Admin") || permissions.includes("installments.pay");
   const [rows, setRows] = useState<InstallmentRow[]>([]);
   const [accounts, setAccounts] = useState<AccountOption[]>([]);
   const [loading, setLoading] = useState(true);
@@ -297,19 +299,25 @@ export default function InstallmentsPage() {
             pendingApproval ||
             saleBlocked ||
             !canPayInstallments;
-          const actionLabel = pendingApproval
-            ? "Awaiting Approval"
-            : saleStatus === "cancelled"
-              ? "Sale Cancelled"
-              : saleBlocked
-                ? "Sale Closed"
-                : canPayInstallments
-                  ? "Pay"
-                  : "View Only";
+          const actionLabel =
+            normalized === "paid"
+              ? "Paid"
+              : normalized === "cancelled"
+                ? "Installment Cancelled"
+                : pendingApproval
+                  ? "Awaiting Approval"
+                  : saleStatus === "cancelled"
+                    ? "Sale Cancelled"
+                    : saleBlocked
+                      ? "Sale Closed"
+                      : canPayInstallments
+                        ? "Pay"
+                        : "No Payment Permission";
           return (
             <button
               type="button"
               disabled={disabled}
+              title={actionLabel}
               onClick={() => openPayForm(item)}
               className="rounded-md bg-blue-600 px-3 py-1.5 text-xs font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-50"
             >

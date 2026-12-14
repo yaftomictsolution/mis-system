@@ -2,6 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { useRouter } from "next/navigation";
+import { useSelector } from "react-redux";
 import { ApartmentRow, ProjectRow, TownshipRow } from "@/db/localDB";
 import RequirePermission from "@/components/auth/RequirePermission";
 import { PageHeader } from "@/components/ui/PageHeader";
@@ -17,6 +18,8 @@ import SecureQrCode from "@/components/qr/SecureQrCode";
 import { buildQrAccessPath, buildQrAccessUrl } from "@/lib/secureQr";
 import { subscribeAppEvent } from "@/lib/appEvents";
 import { notifyError, notifySuccess } from "@/lib/notify";
+import { hasAnyRole } from "@/lib/permissions";
+import type { RootState } from "@/store/store";
 import { useLanguage } from "../../context/LanguageContext";
 
 import {
@@ -129,6 +132,8 @@ const toForm = (row: ApartmentRow): ApartmentFormData => ({
   apartment_code: row.apartment_code,
   usage_type: normalizeUsageType(row.usage_type),
   block_number: row.block_number ?? "",
+  block_name: row.block_name ?? "",
+  phase: row.phase ?? "",
   unit_number: row.unit_number,
   floor_number: row.floor_number ?? "",
   bedrooms: row.bedrooms,
@@ -152,6 +157,10 @@ const toForm = (row: ApartmentRow): ApartmentFormData => ({
 export default function ApartmentsPage() {
   const router = useRouter();
   const { tr } = useLanguage();
+  const user = useSelector((state: RootState) => state.auth.user);
+  const isAdmin = hasAnyRole(user?.roles ?? [], "Admin");
+  const canCreate = isAdmin || Boolean(user?.permissions?.includes("apartments.create"));
+  const canUpdate = isAdmin || Boolean(user?.permissions?.includes("apartments.update"));
   const [rows, setRows] = useState<ApartmentRow[]>([]);
   const [projects, setProjects] = useState<ProjectRow[]>([]);
   const [townships, setTownships] = useState<TownshipRow[]>([]);
@@ -315,6 +324,9 @@ export default function ApartmentsPage() {
         apartment_code: apartmentCode,
         usage_type: normalizeUsageType(form.usage_type),
         block_number: buildingNumber,
+        building_number: buildingNumber,
+        block_name: form.block_name.trim(),
+        phase: form.phase.trim(),
         unit_number: unitNumber,
         floor_number: form.floor_number.trim(),
         bedrooms: Number(form.bedrooms) || 0,
@@ -579,17 +591,19 @@ export default function ApartmentsPage() {
     : "-";
 
   return (
-    <RequirePermission permission="apartments.view">
+    <RequirePermission permission={["apartments.view", "apartments.create", "apartments.update"]}>
       <div className="mx-auto max-w-[1600px] p-6 lg:p-8">
         <PageHeader title="Apartments" subtitle="Manage apartment records with online and offline CRUD">
-          <button
-            type="button"
-            onClick={openCreateForm}
-            className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700"
-          >
-            <Plus size={16} />
-            {formMode === "create" ? tr("Hide Form") : tr("Create Apartment")}
-          </button>
+          {canCreate ? (
+            <button
+              type="button"
+              onClick={openCreateForm}
+              className="flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700"
+            >
+              <Plus size={16} />
+              {formMode === "create" ? tr("Hide Form") : tr("Create Apartment")}
+            </button>
+          ) : null}
         </PageHeader>
 
         <ApartmentForm
@@ -654,8 +668,8 @@ export default function ApartmentsPage() {
           expandableRows
           renderExpandedRow={renderExpandedApartmentRow}
           onView={handleViewApartment}
-          onEdit={openEditForm}
-          onDelete={setPendingDelete}
+          onEdit={canUpdate ? openEditForm : undefined}
+          onDelete={canUpdate ? setPendingDelete : undefined}
           searchKeys={[
             "project_name",
             "project_location",

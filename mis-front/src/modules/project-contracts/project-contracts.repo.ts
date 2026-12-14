@@ -29,7 +29,7 @@ const PROJECT_CONTRACTS_CURSOR_KEY = "project_contracts_sync_cursor";
 const PROJECT_CONTRACT_PAYMENTS_CURSOR_KEY = "project_contract_payments_sync_cursor";
 const PROJECT_CONTRACTS_CLEANUP_KEY = "project_contracts_last_cleanup_ms";
 const PROJECT_CONTRACT_PAYMENTS_CLEANUP_KEY = "project_contract_payments_last_cleanup_ms";
-const isValidationError = (status?: number) => status === 409 || status === 422;
+const isValidationError = (status?: number) => status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429;
 
 type Obj = Record<string, unknown>;
 

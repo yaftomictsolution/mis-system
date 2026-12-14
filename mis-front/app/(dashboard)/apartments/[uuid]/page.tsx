@@ -2,15 +2,19 @@
 
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
+import { useSelector } from "react-redux";
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, Building2, MapPin, ScrollText, UserRound } from "lucide-react";
 import RequirePermission from "@/components/auth/RequirePermission";
 import { Badge } from "@/components/ui/Badge";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { AccountingRequestLauncher } from "@/components/accounting/AccountingRequestLauncher";
 import { DocumentPreviewModal } from "@/components/documents/DocumentPreviewModal";
 import { DocumentsTable } from "@/components/documents/DocumentsTable";
 import { subscribeAppEvent } from "@/lib/appEvents";
 import { notifyError, notifySuccess } from "@/lib/notify";
+import { hasAnyRole } from "@/lib/permissions";
+import type { RootState } from "@/store/store";
 import { useLanguage } from "../../../context/LanguageContext";
 import {
   db,
@@ -654,6 +658,8 @@ export default function ApartmentDetailsPage() {
   const params = useParams();
   const router = useRouter();
   const { tr } = useLanguage();
+  const user = useSelector((state: RootState) => state.auth.user);
+  const canUpdate = hasAnyRole(user?.roles ?? [], "Admin") || Boolean(user?.permissions?.includes("apartments.update"));
   const uuid = useMemo(() => {
     const raw = Array.isArray(params?.uuid) ? params.uuid[0] : params?.uuid;
     return String(raw ?? "").trim();
@@ -961,7 +967,7 @@ export default function ApartmentDetailsPage() {
   ]);
 
   return (
-    <RequirePermission permission="apartments.view">
+    <RequirePermission permission={["apartments.view", "apartments.update"]}>
       <div className="mx-auto max-w-[1600px] p-6 lg:p-8">
         <PageHeader
           title={apartment ? `${apartment.apartment_code} ${tr("Apartment Profile")}` : tr("Apartment Profile")}
@@ -976,6 +982,7 @@ export default function ApartmentDetailsPage() {
             {tr("Back to Apartments")}
           </button>
         </PageHeader>
+        {apartment?.id && apartment.project_id && <div className="mb-4"><AccountingRequestLauncher kind="apartment_cost" source={{ apartment_id: apartment.id, project_id: apartment.project_id, ...(apartment.township_id ? { township_id: apartment.township_id } : {}) }} sourceLabel={apartment.apartment_code} /></div>}
 
         {!loading && !apartment ? (
           <div className="rounded-xl border border-slate-200 bg-white p-8 text-center text-slate-500 shadow-sm dark:border-[#2a2a3e] dark:bg-[#12121a] dark:text-slate-400">
@@ -1263,7 +1270,7 @@ export default function ApartmentDetailsPage() {
                 rows={resolvedState.attachments}
                 loading={loading}
                 onPreview={setPreviewRow}
-                onDelete={handleDeleteAttachment}
+                onDelete={canUpdate ? handleDeleteAttachment : undefined}
               />
             </section>
           </div>

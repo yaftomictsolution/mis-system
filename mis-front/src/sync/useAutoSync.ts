@@ -1,9 +1,9 @@
 "use client";
 
 import { useEffect, useRef } from "react";
-import { runSyncOnce } from "./syncEngine";
+import { runQueueSyncOnce, runSyncOnce } from "./syncEngine";
 
-const SYNC_POLL_MS = 15000;
+const QUEUE_POLL_MS = 10_000;
 const VISIBLE_SYNC_COOLDOWN_MS = 30000;
 
 export function useAutoSync() {
@@ -38,7 +38,9 @@ export function useAutoSync() {
     };
 
     const onQueueChanged = () => {
-      triggerSync("queue");
+      if (document.visibilityState !== "hidden") {
+        void runQueueSyncOnce();
+      }
     };
 
     window.addEventListener("online", onOnline);
@@ -48,10 +50,12 @@ export function useAutoSync() {
     // Try once on mount.
     triggerSync("mount");
 
-    // Safety net: if online event is missed, this keeps queue moving.
+    // Keep writes moving without repeatedly starting the much heavier cache pull.
     const interval = window.setInterval(() => {
-      triggerSync("poll");
-    }, SYNC_POLL_MS);
+      if (document.visibilityState !== "hidden") {
+        void runQueueSyncOnce();
+      }
+    }, QUEUE_POLL_MS);
 
     return () => {
       window.removeEventListener("online", onOnline);

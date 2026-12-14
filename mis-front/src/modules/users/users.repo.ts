@@ -451,7 +451,7 @@ async function assertNoDuplicate(row: UserRow, ignoreUuid?: string): Promise<voi
     }
   }
 }
-const isValidationError = (status?: number) => status === 409 || status === 422;
+const isValidationError = (status?: number) => status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429;
 
 function getApiErrorMessage(error: unknown): string {
   const data = (error as { response?: { data?: { message?: unknown; errors?: unknown } } }).response?.data;

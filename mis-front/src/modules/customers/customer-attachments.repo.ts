@@ -14,7 +14,12 @@ function getApiStatus(error: unknown): number | undefined {
 }
 
 function isNonRetryableAttachmentError(status?: number): boolean {
-  return status === 400 || status === 404 || status === 409 || status === 410 || status === 422;
+  return status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429;
+}
+
+function getApiErrorMessage(error: unknown): string {
+  const message = (error as { response?: { data?: { message?: unknown } } }).response?.data?.message;
+  return typeof message === "string" && message.trim() ? message : "Attachment sync failed and will be retried.";
 }
 
 function toUploadFile(row: PendingAttachmentRow): File | Blob {
@@ -60,8 +65,12 @@ export async function customerAttachmentEnqueueLocal(customerUuid: string, file:
     file_name: file.name,
     file_type: file.type || "application/octet-stream",
     file_size: file.size,
-    file_blob: file,
-    created_at: Date.now(),
+      file_blob: file,
+      created_at: Date.now(),
+      attempt_count: 0,
+      last_status: null,
+      last_error: null,
+      last_attempt_at: null,
   });
   emitQueueChanged();
 }
@@ -105,12 +114,14 @@ export async function customerAttachmentSyncPending(): Promise<{ synced: number 
       synced += 1;
     } catch (error: unknown) {
       const status = getApiStatus(error);
-      if (isNonRetryableAttachmentError(status)) {
-        await db.pending_attachments.delete(row.id);
-        emitQueueChanged();
-        continue;
-      }
-      break;
+      await db.pending_attachments.update(row.id, {
+        attempt_count: Number(row.attempt_count ?? 0) + 1,
+        last_status: status ?? null,
+        last_error: getApiErrorMessage(error),
+        last_attempt_at: Date.now(),
+      });
+      emitQueueChanged();
+      if (!isNonRetryableAttachmentError(status)) continue;
     }
   }
 

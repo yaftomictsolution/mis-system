@@ -22,6 +22,12 @@ class SalaryAdvance extends Model
         'user_id',
         'reason',
         'status',
+        'account_id',
+        'account_transaction_id',
+        'payment_currency_code',
+        'exchange_rate_snapshot',
+        'advance_account_amount',
+        'paid_at',
     ];
 
     protected $casts = [
@@ -30,6 +36,11 @@ class SalaryAdvance extends Model
         'deducted_amount' => 'decimal:2',
         'remaining_amount' => 'decimal:2',
         'user_id' => 'integer',
+        'account_id' => 'integer',
+        'account_transaction_id' => 'integer',
+        'exchange_rate_snapshot' => 'decimal:6',
+        'advance_account_amount' => 'decimal:2',
+        'paid_at' => 'datetime',
     ];
 
     public function employee(): BelongsTo
@@ -45,5 +56,15 @@ class SalaryAdvance extends Model
     public function deductions()
     {
         return $this->hasMany(SalaryAdvanceDeduction::class, 'salary_advance_id');
+    }
+
+    public function account(): BelongsTo
+    {
+        return $this->belongsTo(Account::class, 'account_id')->withTrashed();
+    }
+
+    public function accountTransaction(): BelongsTo
+    {
+        return $this->belongsTo(AccountTransaction::class, 'account_transaction_id');
     }
 }

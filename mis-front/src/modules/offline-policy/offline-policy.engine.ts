@@ -166,6 +166,7 @@ async function purgeUnsyncedItemsByAge(retentionDays: number): Promise<number> {
     retentionDays <= 0
       ? await db.pending_attachments.toArray()
       : await db.pending_attachments.where("created_at").below(Date.now() - retentionDays * DAY_MS).toArray();
+  const accountingRows = retentionDays <= 0 ? await db.accounting_drafts.toArray() : await db.accounting_drafts.where("created_at").below(Date.now() - retentionDays * DAY_MS).toArray();
 
   await rollbackPurgedSyncQueueRows(queueRows);
 
@@ -196,13 +197,15 @@ async function purgeUnsyncedItemsByAge(retentionDays: number): Promise<number> {
     );
   }
 
-  return queueRows.length + moduleOps.length + attachmentRows.length;
+  await db.accounting_drafts.bulkDelete(accountingRows.map(row => row.uuid));
+  return queueRows.length + moduleOps.length + attachmentRows.length + accountingRows.length;
 }
 
 async function purgeAllUnsyncedItems(): Promise<number> {
   const queueRows = await db.sync_queue.toArray();
   const moduleOps = await db.pending_module_ops.toArray();
   const attachmentRows = await db.pending_attachments.toArray();
+  const accountingCount = await db.accounting_drafts.count();
   await rollbackPurgedSyncQueueRows(queueRows);
 
   for (const item of moduleOps) {
@@ -223,7 +226,8 @@ async function purgeAllUnsyncedItems(): Promise<number> {
   await db.sync_queue.clear();
   await db.pending_module_ops.clear();
   await db.pending_attachments.clear();
-  return queueRows.length + moduleOps.length + attachmentRows.length;
+  await db.accounting_drafts.clear();
+  return queueRows.length + moduleOps.length + attachmentRows.length + accountingCount;
 }
 
 async function rollbackPurgedSyncQueueRows(queueRows: Array<{

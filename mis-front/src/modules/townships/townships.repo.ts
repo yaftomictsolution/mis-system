@@ -15,7 +15,7 @@ const MAX_PAGE_SIZE = 5000;
 const PULL_PAGE_SIZE = 200;
 const CURSOR_KEY = "townships_sync_cursor";
 const CLEANUP_KEY = "townships_last_cleanup_ms";
-const isValidationError = (status?: number) => status === 409 || status === 422;
+const isValidationError = (status?: number) => status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429;
 
 type Obj = Record<string, unknown>;
 

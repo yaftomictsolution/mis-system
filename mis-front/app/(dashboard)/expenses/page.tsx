@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
+import { useSelector } from "react-redux";
 import { BadgeDollarSign, FileText, Landmark, Plus, ReceiptText, Wallet } from "lucide-react";
 import RequirePermission from "@/components/auth/RequirePermission";
 import { DocumentFileDropzone } from "@/components/documents/DocumentFileDropzone";
@@ -10,17 +11,27 @@ import { DataTable, type Column } from "@/components/ui/DataTable";
 import { FormField } from "@/components/ui/FormField";
 import { Modal } from "@/components/ui/modal";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { downloadAccountingEvidence } from "@/modules/accounting/accounting.repo";
 import { subscribeAppEvent } from "@/lib/appEvents";
 import { formatMoney, normalizeCurrency } from "@/lib/currency";
 import { notifyError, notifySuccess } from "@/lib/notify";
+import { hasAnyRole } from "@/lib/permissions";
+import type { RootState } from "@/store/store";
 import type {
+  AccountRow,
   ExpenseCategoryRow,
   ExpenseRow,
   OfflineFileAttachmentRow,
   ReceivablePayableRow,
 } from "@/db/localDB";
 import {
+  accountsListLocal,
+  accountsPullToLocal,
+  accountTransactionsPullToLocal,
+} from "@/modules/accounts/accounts.repo";
+import {
   ensureDefaultExpenseCategories,
+  expenseCategoriesPullToLocal,
   expenseCategoryCreate,
   expenseCategoryDelete,
   expenseCategoryListLocal,
@@ -28,10 +39,13 @@ import {
   expenseCreate,
   expenseDelete,
   expenseListLocal,
+  expensesPullToLocal,
   expenseUpdate,
+  expenseLedgerOptions,
   receivablePayableCreate,
   receivablePayableDelete,
   receivablePayableListLocal,
+  receivablePayablesPullToLocal,
   receivablePayableUpdate,
 } from "@/modules/finance-ops/finance-ops.repo";
 import { useLanguage } from "../../context/LanguageContext";
@@ -47,6 +61,7 @@ type ExpenseFormState = {
   expense_date: string;
   amount: string;
   currency_code: "USD" | "AFN";
+  account_uuid: string;
   expense_category_uuid: string;
   expense_description: string;
   money_recipient: string;
@@ -57,6 +72,7 @@ type CategoryFormState = {
   name: string;
   description: string;
   is_active: "yes" | "no";
+  ledger_account_code: string;
 };
 
 type ReceivablePayableFormState = {
@@ -101,6 +117,7 @@ function createExpenseFormState(): ExpenseFormState {
     expense_date: todayInput(),
     amount: "",
     currency_code: "USD",
+    account_uuid: "",
     expense_category_uuid: "",
     expense_description: "",
     money_recipient: "",
@@ -113,6 +130,7 @@ function createCategoryFormState(): CategoryFormState {
     name: "",
     description: "",
     is_active: "yes",
+    ledger_account_code: "5900",
   };
 }
 
@@ -179,11 +197,17 @@ function InfoCard({
 }
 
 export default function ExpensesPage() {
-  const { tr } = useLanguage();
+  const { tr, t } = useLanguage();
+  const user = useSelector((state: RootState) => state.auth.user);
+  const isAdmin = hasAnyRole(user?.roles ?? [], "Admin");
+  const canCreate = isAdmin || ["accounts.create", "accounting.manage"].some(permission => user?.permissions?.includes(permission));
+  const canUpdate = isAdmin || ["accounts.update", "accounting.manage"].some(permission => user?.permissions?.includes(permission));
   const [activeTab, setActiveTab] = useState<FinanceTab>("expenses");
   const [loading, setLoading] = useState(true);
   const [expenses, setExpenses] = useState<ExpenseRow[]>([]);
+  const [accounts, setAccounts] = useState<AccountRow[]>([]);
   const [categories, setCategories] = useState<ExpenseCategoryRow[]>([]);
+  const [ledgerOptions, setLedgerOptions] = useState<Array<{ code: string; name: string }>>([]);
   const [receivablePayables, setReceivablePayables] = useState<ReceivablePayableRow[]>([]);
 
   const [expenseModalOpen, setExpenseModalOpen] = useState(false);
@@ -209,27 +233,55 @@ export default function ExpensesPage() {
   const refresh = useCallback(async () => {
     setLoading(true);
     try {
-      const [categoryPage, expensePage, entryPage] = await Promise.all([
-        expenseCategoryListLocal({ page: 1, pageSize: 500 }),
-        expenseListLocal({ page: 1, pageSize: 500 }),
-        receivablePayableListLocal({ page: 1, pageSize: 500 }),
-      ]);
+      await ensureDefaultExpenseCategories();
+      const loadCachedFinanceData = async () => {
+        const [categoryPage, expensePage, entryPage, accountPage] = await Promise.all([
+          expenseCategoryListLocal({ page: 1, pageSize: 500 }),
+          expenseListLocal({ page: 1, pageSize: 500 }),
+          receivablePayableListLocal({ page: 1, pageSize: 500 }),
+          accountsListLocal({ page: 1, pageSize: 500 }),
+        ]);
 
-      setCategories(categoryPage.items);
-      setExpenses(expensePage.items);
-      setReceivablePayables(entryPage.items);
+        setCategories(categoryPage.items);
+        setLedgerOptions(await expenseLedgerOptions());
+        setExpenses(expensePage.items);
+        setReceivablePayables(entryPage.items);
+        setAccounts(accountPage.items);
+      };
+
+      // Render IndexedDB immediately instead of blocking the payment-account selector on
+      // the potentially much larger account-transaction history pull.
+      await loadCachedFinanceData();
+      if (typeof navigator !== "undefined" && navigator.onLine) {
+        await Promise.allSettled([
+          expenseCategoriesPullToLocal(),
+          expensesPullToLocal(),
+          receivablePayablesPullToLocal(),
+          accountsPullToLocal(),
+        ]);
+        await loadCachedFinanceData();
+
+        try {
+          await accountTransactionsPullToLocal();
+          await loadCachedFinanceData();
+        } catch {
+          // Account balances and expense records remain usable from the refreshed cache.
+        }
+      }
     } finally {
       setLoading(false);
     }
   }, []);
 
   useEffect(() => {
-    void ensureDefaultExpenseCategories();
     void refresh();
   }, [refresh]);
 
   useEffect(() => {
     const unsubscribeFinance = subscribeAppEvent("finance-ops:changed", () => {
+      void refresh();
+    });
+    const unsubscribeAccounts = subscribeAppEvent("accounts:changed", () => {
       void refresh();
     });
     const onSyncComplete = () => {
@@ -239,6 +291,7 @@ export default function ExpensesPage() {
     window.addEventListener("sync:complete", onSyncComplete as EventListener);
     return () => {
       unsubscribeFinance();
+      unsubscribeAccounts();
       window.removeEventListener("sync:complete", onSyncComplete as EventListener);
     };
   }, [refresh]);
@@ -249,6 +302,21 @@ export default function ExpensesPage() {
         .filter((row) => row.is_active || row.uuid === editingExpense?.expense_category_uuid)
         .map((row) => ({ value: row.uuid, label: row.name })),
     [categories, editingExpense?.expense_category_uuid]
+  );
+
+  const accountOptions = useMemo(
+    () =>
+      accounts
+        .filter(
+          (row) =>
+            String(row.status).toLowerCase() === "active" &&
+            normalizeCurrency(row.currency) === expenseForm.currency_code
+        )
+        .map((row) => ({
+          value: row.uuid,
+          label: `${row.name} (${normalizeCurrency(row.currency)}) - ${formatAmount(row.current_balance, row.currency)}`,
+        })),
+    [accounts, expenseForm.currency_code]
   );
 
   const categoryUsageCounts = useMemo(() => {
@@ -285,6 +353,8 @@ export default function ExpensesPage() {
         render: (row) => <span>{formatDate(row.expense_date)}</span>,
       },
       { key: "expense_category_name", label: "Expense Type" },
+      { key: "account_name", label: "Payment Account" },
+      { key: "approval_status", label: t("accounting.status"), render: row => <Badge color={row.account_transaction_uuid ? "emerald" : row.approval_status === "rejected" ? "red" : "amber"}>{t(`accounting.${row.account_transaction_uuid ? "paidStatus" : row.approval_status === "rejected" ? "rejected" : "waitingApproval"}`)}</Badge> },
       { key: "money_recipient", label: "Money Recipient" },
       {
         key: "amount",
@@ -294,10 +364,10 @@ export default function ExpensesPage() {
       {
         key: "attachments",
         label: "Receipt / Invoice",
-        render: (row) => <span>{tr(`${Array.isArray(row.attachments) ? row.attachments.length : 0} file(s)`)}</span>,
+        render: (row) => <span>{tr(`${Math.max(row.attachments?.length ?? 0, row.evidence_files?.length ?? 0)} file(s)`)}</span>,
       },
     ],
-    [tr]
+    [tr, t]
   );
 
   const categoryColumns = useMemo<Column<ExpenseCategoryRow>[]>(
@@ -354,6 +424,7 @@ export default function ExpensesPage() {
             expense_date: toInputDate(row.expense_date),
             amount: String(row.amount ?? ""),
             currency_code: normalizeCurrency(row.currency_code ?? "USD"),
+            account_uuid: String(row.account_uuid ?? ""),
             expense_category_uuid: String(row.expense_category_uuid ?? ""),
             expense_description: row.expense_description ?? "",
             money_recipient: row.money_recipient ?? "",
@@ -373,6 +444,7 @@ export default function ExpensesPage() {
             name: row.name,
             description: row.description ?? "",
             is_active: row.is_active ? "yes" : "no",
+            ledger_account_code: row.ledger_account_code || "5900",
           }
         : createCategoryFormState()
     );
@@ -404,6 +476,15 @@ export default function ExpensesPage() {
       setExpenseError(tr("Expense amount must be greater than zero."));
       return;
     }
+    if (!expenseForm.attachments.length && !(editingExpense?.evidence_uuids?.length)) {
+      setExpenseError(t("accounting.expenseEvidenceRequired"));
+      return;
+    }
+    const selectedAccount = accounts.find((row) => row.uuid === expenseForm.account_uuid);
+    if (!selectedAccount) {
+      setExpenseError(tr("Payment account is required for an expense."));
+      return;
+    }
 
     setExpenseSaving(true);
     setExpenseError(null);
@@ -413,23 +494,27 @@ export default function ExpensesPage() {
           expense_date: expenseForm.expense_date,
           amount,
           currency_code: expenseForm.currency_code,
+          account_id: selectedAccount.id,
+          account_uuid: selectedAccount.uuid,
           expense_category_uuid: expenseForm.expense_category_uuid || null,
           expense_description: expenseForm.expense_description,
           money_recipient: expenseForm.money_recipient,
           attachments: expenseForm.attachments,
         });
-        notifySuccess(tr("Expense updated successfully."));
+        notifySuccess(t("accounting.expenseUpdatedSubmitted"));
       } else {
         await expenseCreate({
           expense_date: expenseForm.expense_date,
           amount,
           currency_code: expenseForm.currency_code,
+          account_id: selectedAccount.id,
+          account_uuid: selectedAccount.uuid,
           expense_category_uuid: expenseForm.expense_category_uuid || null,
           expense_description: expenseForm.expense_description,
           money_recipient: expenseForm.money_recipient,
           attachments: expenseForm.attachments,
         });
-        notifySuccess(tr("Expense recorded successfully."));
+        notifySuccess(t("accounting.expenseSubmitted"));
       }
 
       setExpenseModalOpen(false);
@@ -441,7 +526,7 @@ export default function ExpensesPage() {
     } finally {
       setExpenseSaving(false);
     }
-  }, [editingExpense, expenseForm, refresh, tr]);
+  }, [accounts, editingExpense, expenseForm, refresh, tr, t]);
 
   const saveCategory = useCallback(async () => {
     if (!categoryForm.name.trim()) {
@@ -457,6 +542,7 @@ export default function ExpensesPage() {
           name: categoryForm.name,
           description: categoryForm.description,
           is_active: categoryForm.is_active === "yes",
+          ledger_account_code: categoryForm.ledger_account_code || null,
         });
         notifySuccess(tr("Expense category updated successfully."));
       } else {
@@ -464,6 +550,7 @@ export default function ExpensesPage() {
           name: categoryForm.name,
           description: categoryForm.description,
           is_active: categoryForm.is_active === "yes",
+          ledger_account_code: categoryForm.ledger_account_code || null,
         });
         notifySuccess(tr("Expense category created successfully."));
       }
@@ -546,14 +633,14 @@ export default function ExpensesPage() {
   }, [pendingDelete, refresh, tr]);
 
   return (
-    <RequirePermission permission="accounts.view">
+    <RequirePermission permission={["accounts.view", "accounts.create", "accounts.update", "accounting.view", "accounting.manage"]}>
       <div className="mx-auto max-w-[1600px] p-6 lg:p-8">
         <PageHeader
           title="Expenses & Dues"
           subtitle="Offline-first operating expenses, expense categories, and receivables / payables that stay usable even when the connection drops."
         >
           <div className="flex flex-wrap gap-3">
-            {activeTab === "expenses" ? (
+            {activeTab === "expenses" && canCreate ? (
               <button
                 type="button"
                 onClick={() => openExpenseModal()}
@@ -563,7 +650,7 @@ export default function ExpensesPage() {
                 {tr("Add Expense")}
               </button>
             ) : null}
-            {activeTab === "categories" ? (
+            {activeTab === "categories" && canCreate ? (
               <button
                 type="button"
                 onClick={() => openCategoryModal()}
@@ -573,7 +660,7 @@ export default function ExpensesPage() {
                 {tr("Add Category")}
               </button>
             ) : null}
-            {activeTab === "receivables-payables" ? (
+            {activeTab === "receivables-payables" && canCreate ? (
               <button
                 type="button"
                 onClick={() => openEntryModal()}
@@ -631,6 +718,7 @@ export default function ExpensesPage() {
           </div>
 
           <div className="mt-6">
+            {activeTab === "expenses" && <p className="mb-4 rounded-xl border border-blue-200 bg-blue-50 p-4 text-sm text-blue-800 dark:border-blue-800 dark:bg-blue-950/20 dark:text-blue-200">{t("accounting.expensePending")} {(isAdmin || user?.permissions.includes("accounting.view")) && <a href="/accounting?tab=operations" className="ms-2 underline">{t("accounting.operations")}</a>}</p>}
             {activeTab === "expenses" ? (
               <DataTable
                 columns={expenseColumns}
@@ -643,6 +731,7 @@ export default function ExpensesPage() {
                 searchKeys={[
                   "expense_number",
                   "expense_category_name",
+                  "account_name",
                   "expense_description",
                   "money_recipient",
                   "currency_code",
@@ -663,6 +752,10 @@ export default function ExpensesPage() {
                         {row.expense_category_name || tr("Uncategorized")}
                       </p>
                       <p className="text-sm text-slate-700 dark:text-slate-300">
+                        <span className="font-semibold text-slate-900 dark:text-white">{tr("Payment Account:")}</span>{" "}
+                        {row.account_name || "-"}
+                      </p>
+                      <p className="text-sm text-slate-700 dark:text-slate-300">
                         <span className="font-semibold text-slate-900 dark:text-white">{tr("Description:")}</span>{" "}
                         {row.expense_description || "-"}
                       </p>
@@ -671,7 +764,11 @@ export default function ExpensesPage() {
                       <div className="text-xs font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400">
                         {tr("Receipt / Invoice Attachments")}
                       </div>
-                      {Array.isArray(row.attachments) && row.attachments.length > 0 ? (
+                      {row.evidence_files?.length ? (
+                        <div className="flex flex-wrap gap-2">
+                          {row.evidence_files.map(file => <button key={file.uuid} type="button" data-row-click-ignore="true" className="rounded-lg border border-slate-300 px-3 py-2 text-xs dark:border-slate-700" onClick={() => { void downloadAccountingEvidence(file.uuid).catch(error => notifyError(error instanceof Error ? tr(error.message) : tr("Download failed"))); }}>{tr("Download")} {file.file_name}</button>)}
+                        </div>
+                      ) : Array.isArray(row.attachments) && row.attachments.length > 0 ? (
                         <div className="flex flex-wrap gap-2">
                           {row.attachments.map((attachment) => (
                             <button
@@ -688,17 +785,19 @@ export default function ExpensesPage() {
                       ) : (
                         <p className="text-sm text-slate-500 dark:text-slate-400">{tr("No attachments stored for this expense.")}</p>
                       )}
+                      {row.rejection_reason && <p className="text-sm text-red-600">{t("accounting.rejectionReason")}: {row.rejection_reason}</p>}
                     </div>
                   </div>
                 )}
-                onEdit={(row) => openExpenseModal(row)}
-                onDelete={(row) =>
+                onEdit={canUpdate ? (row) => { if (!row.account_transaction_uuid) openExpenseModal(row); } : undefined}
+                canDelete={row => !row.account_transaction_uuid}
+                onDelete={canUpdate ? (row) =>
                   setPendingDelete({
                     kind: "expense",
                     uuid: row.uuid,
                     label: row.expense_number || row.money_recipient || "expense",
                   })
-                }
+                : undefined}
               />
             ) : null}
 
@@ -731,14 +830,14 @@ export default function ExpensesPage() {
                     </div>
                   </div>
                 )}
-                onEdit={(row) => openCategoryModal(row)}
-                onDelete={(row) =>
+                onEdit={canUpdate ? (row) => openCategoryModal(row) : undefined}
+                onDelete={canUpdate ? (row) =>
                   setPendingDelete({
                     kind: "category",
                     uuid: row.uuid,
                     label: row.name,
                   })
-                }
+                : undefined}
               />
             ) : null}
 
@@ -774,14 +873,14 @@ export default function ExpensesPage() {
                     </div>
                   </div>
                 )}
-                onEdit={(row) => openEntryModal(row)}
-                onDelete={(row) =>
+                onEdit={canUpdate ? (row) => openEntryModal(row) : undefined}
+                onDelete={canUpdate ? (row) =>
                   setPendingDelete({
                     kind: "receivable-payable",
                     uuid: row.uuid,
                     label: row.entry_number || row.person_company_name,
                   })
-                }
+                : undefined}
               />
             ) : null}
           </div>
@@ -821,12 +920,26 @@ export default function ExpensesPage() {
                 setExpenseForm((current) => ({
                   ...current,
                   currency_code: value === "AFN" ? "AFN" : "USD",
+                  account_uuid: "",
                 }))
               }
               options={[
                 { value: "USD", label: "USD" },
                 { value: "AFN", label: "AFN" },
               ]}
+            />
+            <FormField
+              label="Payment Account"
+              type="select"
+              value={expenseForm.account_uuid}
+              onChange={(value) => setExpenseForm((current) => ({ ...current, account_uuid: String(value) }))}
+              options={accountOptions}
+              placeholder={
+                accountOptions.length > 0
+                  ? "Select the account that will pay this expense"
+                  : `No active ${expenseForm.currency_code} account is available`
+              }
+              required
             />
             <FormField
               label="Expense Type"
@@ -860,7 +973,7 @@ export default function ExpensesPage() {
             <div className="mb-3">
               <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{tr("Receipt / Invoice Attachments")}</h3>
               <p className="mt-1 text-sm text-slate-500 dark:text-slate-400">
-                {tr("Add one or more supporting files for this expense. They are stored in the offline cache and stay downloadable from this device.")}
+                {t("accounting.expenseAttachmentsHelp")}
               </p>
               {editingExpense && Array.isArray(editingExpense.attachments) && editingExpense.attachments.length > 0 ? (
                 <p className="mt-2 text-xs text-slate-500 dark:text-slate-400">
@@ -904,7 +1017,7 @@ export default function ExpensesPage() {
               disabled={expenseSaving}
               className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
             >
-              {expenseSaving ? tr("Saving...") : editingExpense ? tr("Update Expense") : tr("Save Expense")}
+              {expenseSaving ? tr("Saving...") : t("accounting.submitApproval")}
             </button>
           </div>
         </Modal>
@@ -941,6 +1054,13 @@ export default function ExpensesPage() {
                 { value: "yes", label: "Active" },
                 { value: "no", label: "Inactive" },
               ]}
+            />
+            <FormField
+              label={t("accounting.expenseLedger")}
+              type="select"
+              value={categoryForm.ledger_account_code}
+              onChange={value => setCategoryForm(current => ({ ...current, ledger_account_code: String(value) }))}
+              options={ledgerOptions.length ? ledgerOptions.map(row => ({ value: row.code, label: `${row.code} - ${tr(row.name)}` })) : [{ value: "5900", label: t("accounting.expenseLedgerDefault") }]}
             />
             <FormField
               label="Description"

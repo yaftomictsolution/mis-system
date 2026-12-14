@@ -26,7 +26,7 @@ class CompanyAssetController extends Controller
 
         $offline = $request->boolean('offline');
         $since = $validated['since'] ?? null;
-        $includeDeleted = $offline || !is_null($since);
+        $includeDeleted = $offline || ! is_null($since);
 
         $query = CompanyAsset::query()
             ->with([
@@ -121,7 +121,7 @@ class CompanyAssetController extends Controller
 
         $created = false;
         if (! $asset) {
-            $asset = new CompanyAsset();
+            $asset = new CompanyAsset;
             $asset->uuid = $incomingUuid !== '' ? $incomingUuid : (string) Str::uuid();
             $created = true;
         } elseif ($asset->trashed()) {
@@ -132,13 +132,23 @@ class CompanyAssetController extends Controller
             'asset_code' => $assetCode,
             'asset_name' => trim((string) $data['asset_name']),
             'asset_type' => trim((string) $data['asset_type']),
-            'quantity' => max(0, round((float) ($data['quantity'] ?? 0), 2)),
+            'quantity' => $created
+                ? max(0, round((float) ($data['quantity'] ?? 0), 2))
+                : (float) $asset->quantity,
             'supplier_id' => isset($data['supplier_id']) ? (int) $data['supplier_id'] : null,
             'serial_no' => isset($data['serial_no']) ? trim((string) $data['serial_no']) ?: null : null,
-            'status' => $this->normalizeStatus((string) ($data['status'] ?? 'available')),
-            'current_employee_id' => isset($data['current_employee_id']) ? (int) $data['current_employee_id'] : null,
-            'current_project_id' => isset($data['current_project_id']) ? (int) $data['current_project_id'] : null,
-            'current_warehouse_id' => isset($data['current_warehouse_id']) ? (int) $data['current_warehouse_id'] : null,
+            'status' => $created
+                ? $this->normalizeStatus((string) ($data['status'] ?? 'available'))
+                : $asset->status,
+            'current_employee_id' => $created
+                ? (isset($data['current_employee_id']) ? (int) $data['current_employee_id'] : null)
+                : $asset->current_employee_id,
+            'current_project_id' => $created
+                ? (isset($data['current_project_id']) ? (int) $data['current_project_id'] : null)
+                : $asset->current_project_id,
+            'current_warehouse_id' => $created
+                ? (isset($data['current_warehouse_id']) ? (int) $data['current_warehouse_id'] : null)
+                : $asset->current_warehouse_id,
             'notes' => isset($data['notes']) ? trim((string) $data['notes']) ?: null : null,
         ]);
         if ($created) {
@@ -147,7 +157,10 @@ class CompanyAssetController extends Controller
             $asset->damaged_quantity = 0;
             $asset->retired_quantity = 0;
         }
-        $this->syncStatusFromQuantities($asset, (string) ($data['status'] ?? 'available'));
+        $this->syncStatusFromQuantities(
+            $asset,
+            $created ? (string) ($data['status'] ?? 'available') : (string) $asset->status
+        );
         $asset->save();
 
         return response()->json([
@@ -263,6 +276,7 @@ class CompanyAssetController extends Controller
     private function normalizeStatus(string $value): string
     {
         $status = strtolower(trim($value));
+
         return in_array($status, ['allocated', 'maintenance', 'damaged', 'retired'], true)
             ? $status
             : 'available';
@@ -279,26 +293,31 @@ class CompanyAssetController extends Controller
 
         if ($available > 0) {
             $asset->status = 'available';
+
             return;
         }
 
         if ($allocated > 0) {
             $asset->status = 'allocated';
+
             return;
         }
 
         if ($maintenance > 0) {
             $asset->status = 'maintenance';
+
             return;
         }
 
         if ($damaged > 0) {
             $asset->status = 'damaged';
+
             return;
         }
 
         if ($retired > 0) {
             $asset->status = 'retired';
+
             return;
         }
 

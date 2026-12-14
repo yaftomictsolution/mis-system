@@ -254,6 +254,9 @@ function sanitizeApartment(input: unknown): ApartmentRow {
     apartment_image_thumb: trimOrNull(r.apartment_image_thumb, MAX_LOCAL_TEXT),
     usage_type: normalizeUsageType(r.usage_type),
     block_number: trimText(r.block_number, 50),
+    building_number: trimText(r.building_number ?? r.block_number, 40),
+    block_name: trimText(r.block_name, 80),
+    phase: trimText(r.phase, 80),
     unit_number: trimText(r.unit_number, 50),
     floor_number: trimText(r.floor_number, 50),
     bathrooms: toInt(r.bathrooms),
@@ -326,7 +329,7 @@ function getApiErrorMessage(error: unknown): string {
   return "Validation failed on server.";
 }
 
-const isValidationError = (status?: number) => status === 409 || status === 422;
+const isValidationError = (status?: number) => status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429;
 
 async function removeLatestQueueItem(uuid: string, action: "create" | "update"): Promise<void> {
   const items = await db.sync_queue.where("uuid").equals(uuid).toArray();
@@ -604,6 +607,9 @@ function toApartmentApiPayload(row: ApartmentRow): Obj {
     total_price: row.total_price ?? 0,
     usage_type: row.usage_type,
     block_number: row.block_number,
+    building_number: row.building_number || row.block_number,
+    block_name: row.block_name || "",
+    phase: row.phase || "",
     unit_number: row.unit_number,
     floor_number: row.floor_number,
     bedrooms: row.bedrooms,

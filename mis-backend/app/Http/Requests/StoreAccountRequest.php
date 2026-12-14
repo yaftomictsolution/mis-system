@@ -15,7 +15,7 @@ class StoreAccountRequest extends FormRequest
 
     public function rules(): array
     {
-        $routeUuid = trim((string) ($this->route('uuid') ?? ''));
+        $routeUuid = trim((string) ($this->route('uuid') ?? $this->input('uuid') ?? ''));
         $accountId = $routeUuid !== ''
             ? Account::withTrashed()->where('uuid', $routeUuid)->value('id')
             : null;
@@ -43,4 +43,3 @@ class StoreAccountRequest extends FormRequest
         ];
     }
 }
-

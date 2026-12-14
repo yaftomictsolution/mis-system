@@ -23,6 +23,7 @@ const uiSlice = createSlice({
       state.sidebarOpen = action.payload
     },
     setMobile: (state, action: { payload: boolean }) => {
+      if (state.isMobile === action.payload) return
       state.isMobile = action.payload
       if (action.payload) state.sidebarOpen = false
       else state.sidebarOpen = true

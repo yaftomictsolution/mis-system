@@ -6,6 +6,7 @@ import { Bell, Database, Globe, Lock, Moon, RefreshCw, Shield, Sun, User } from 
 import { PageHeader } from "@/components/ui/PageHeader";
 import OfflinePolicyPanel from "@/components/account/OfflinePolicyPanel";
 import DataManagementPanel from "@/components/account/DataManagementPanel";
+import FullSystemResetPanel from "@/components/account/FullSystemResetPanel";
 import { api } from "@/lib/api";
 import { notifyError, notifySuccess } from "@/lib/notify";
 import {
@@ -127,6 +128,8 @@ export default function AccountSettingsPage() {
   const [systemPreferences, setSystemPreferences] = useState<SystemPreferences>(defaultSystemPreferences);
 
   const isAdmin = (user?.roles ?? []).some((role) => String(role).trim().toLowerCase() === "admin");
+  const canResetSystem = Boolean(user?.permissions?.includes("system.data_reset"));
+  const canOpenDataTab = isAdmin || canResetSystem;
   const tabs = useMemo<Array<TabConfig>>(() => {
     const baseTabs: Array<TabConfig> = [
       { id: "profile", label: "Profile", icon: User },
@@ -135,12 +138,12 @@ export default function AccountSettingsPage() {
       { id: "security", label: "Security", icon: Lock },
     ];
 
-    if (isAdmin) {
+    if (canOpenDataTab) {
       baseTabs.push({ id: "data", label: "Data", icon: Database });
     }
 
     return baseTabs;
-  }, [isAdmin]);
+  }, [canOpenDataTab]);
   const displayName = user?.full_name?.trim() || "User";
   const displayRole =
     Array.isArray(user?.roles) && user.roles.length ? String(user.roles[0] ?? "").trim() || "User" : "User";
@@ -625,7 +628,11 @@ export default function AccountSettingsPage() {
               </div>
             ) : null}
 
-            {activeTab === "data" && isAdmin ? <DataManagementPanel /> : null}
+            {activeTab === "data" && canOpenDataTab
+              ? isAdmin
+                ? <DataManagementPanel />
+                : <FullSystemResetPanel />
+              : null}
           </div>
         </div>
       </div>

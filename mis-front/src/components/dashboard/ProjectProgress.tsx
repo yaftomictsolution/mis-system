@@ -32,10 +32,10 @@ export function ProjectProgress({
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.5, delay: 0.6 }}
-      className="bg-white dark:bg-[#12121a] rounded-xl shadow-sm dark:shadow-lg border border-slate-200 dark:border-[#2a2a3e] p-6"
+      className="dash-panel p-6"
     >
       <div className="flex justify-between items-center mb-4">
-        <h3 className="text-lg font-semibold text-slate-900 dark:text-white">{translateUiText(title, isDari)}</h3>
+        <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{translateUiText(title, isDari)}</h3>
         <Link href={viewAllHref} className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline">
           {translateUiText('View All', isDari)}
         </Link>
@@ -61,7 +61,7 @@ export function ProjectProgress({
               </div>
               <div className="w-full bg-slate-100 dark:bg-[#1a1a2e] rounded-full h-2.5 overflow-hidden">
                 <div
-                  className={`h-2.5 rounded-full ${getProgressColor(item.progress)} shadow-[0_0_8px_currentColor]`}
+                  className={`h-2.5 rounded-full ${getProgressColor(item.progress)}`}
                   style={{ width: `${item.progress}%` }}
                 />
               </div>

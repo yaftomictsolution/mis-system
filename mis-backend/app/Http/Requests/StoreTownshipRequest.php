@@ -19,7 +19,7 @@ class StoreTownshipRequest extends FormRequest
         $projectUuid = trim((string) $this->input('project_uuid', ''));
         $projectId = (int) ($this->input('project_id') ?? 0);
 
-        if ($projectUuid !== '' && ($projectId <= 0 || !Project::withTrashed()->where('id', $projectId)->exists())) {
+        if ($projectUuid !== '' && ($projectId <= 0 || ! Project::withTrashed()->where('id', $projectId)->exists())) {
             $resolvedProjectId = Project::withTrashed()->where('uuid', $projectUuid)->value('id');
             if ($resolvedProjectId) {
                 $this->merge([
@@ -31,7 +31,7 @@ class StoreTownshipRequest extends FormRequest
 
     public function rules(): array
     {
-        $routeUuid = (string) ($this->route('uuid') ?: '');
+        $routeUuid = (string) ($this->route('uuid') ?: $this->input('uuid') ?: '');
         $existing = $routeUuid !== ''
             ? Township::withTrashed()->where('uuid', $routeUuid)->first()
             : null;

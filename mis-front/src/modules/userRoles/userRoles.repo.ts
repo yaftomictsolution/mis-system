@@ -173,7 +173,7 @@ function getApiErrorMessage(error: unknown): string {
   return "Validation failed on server.";
 }
 
-const isValidationError = (status?: number) => status === 409 || status === 422;
+const isValidationError = (status?: number) => status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429;
 
 function rolePriority(row: RoleRow, pendingUuids: Set<string>): number {
   let score = 0;

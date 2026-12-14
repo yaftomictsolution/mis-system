@@ -18,7 +18,7 @@ const CLEANUP_INTERVAL_MS = 24 * 60 * 60 * 1000;
 const DEFAULT_PAGE_SIZE = 10;
 const MAX_PAGE_SIZE = 5000;
 const PULL_PAGE_SIZE = 200;
-const isValidationError = (status?: number) => status === 409 || status === 422;
+const isValidationError = (status?: number) => status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429;
 
 const VENDORS_CURSOR_KEY = "vendors_sync_cursor";
 const WAREHOUSES_CURSOR_KEY = "warehouses_sync_cursor";
@@ -51,6 +51,9 @@ export type VendorInput = {
   partner_type?: VendorRow["partner_type"];
   phone?: string | null;
   email?: string | null;
+  taxpayer_id?: string | null;
+  has_valid_business_license?: boolean;
+  business_license_expires_at?: string | null;
   address?: string | null;
   status?: string;
 };
@@ -461,6 +464,9 @@ function sanitizeVendor(input: unknown): VendorRow {
     partner_type: normalizePartnerType(record.partner_type),
     phone: trimOrNull(record.phone, 50),
     email: trimOrNull(record.email, 255),
+    taxpayer_id: trimOrNull(record.taxpayer_id, 80),
+    has_valid_business_license: Boolean(record.has_valid_business_license),
+    business_license_expires_at: trimOrNull(record.business_license_expires_at, 10),
     address: trimOrNull(record.address, 4000),
     status: normalizeVendorStatus(record.status),
     created_at: toTs(record.created_at ?? record.updated_at),
@@ -860,6 +866,9 @@ function toVendorPayload(input: VendorInput): Obj {
     partner_type: normalizePartnerType(input.partner_type),
     phone: trimOrNull(input.phone, 50),
     email: trimOrNull(input.email, 255),
+    taxpayer_id: trimOrNull(input.taxpayer_id, 80),
+    has_valid_business_license: Boolean(input.has_valid_business_license),
+    business_license_expires_at: trimOrNull(input.business_license_expires_at, 10),
     address: trimOrNull(input.address, 4000),
     status: normalizeVendorStatus(input.status),
   };

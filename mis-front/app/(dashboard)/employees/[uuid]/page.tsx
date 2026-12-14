@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import Link from "next/link";
 import { useParams } from "next/navigation";
+import { useSelector } from "react-redux";
 import RequirePermission from "@/components/auth/RequirePermission";
 import { DocumentFileDropzone } from "@/components/documents/DocumentFileDropzone";
 import { DocumentPreviewModal } from "@/components/documents/DocumentPreviewModal";
@@ -14,6 +15,8 @@ import { db, type EmployeeRow, type EmployeeSalaryHistoryRow, type SalaryAdvance
 import { subscribeAppEvent } from "@/lib/appEvents";
 import { formatMoney, normalizeCurrency } from "@/lib/currency";
 import { notifyError, notifySuccess } from "@/lib/notify";
+import { hasAnyRole } from "@/lib/permissions";
+import type { RootState } from "@/store/store";
 import {
   documentDelete,
   documentsList,
@@ -46,6 +49,8 @@ function employeeDisplayName(employee: EmployeeRow | null | undefined): string {
 export default function EmployeeProfilePage() {
   const params = useParams<{ uuid: string }>();
   const { tr } = useLanguage();
+  const user = useSelector((state: RootState) => state.auth.user);
+  const canUpdate = hasAnyRole(user?.roles ?? [], "Admin") || Boolean(user?.permissions?.includes("employees.update"));
   const uuid = String(params?.uuid ?? "");
   const [loading, setLoading] = useState(true);
   const [employee, setEmployee] = useState<EmployeeRow | null>(null);
@@ -274,7 +279,7 @@ export default function EmployeeProfilePage() {
   );
 
   return (
-    <RequirePermission permission="employees.view">
+    <RequirePermission permission={["employees.view", "employees.update"]}>
       <div className="mx-auto max-w-[1600px] p-6 lg:p-8">
         <PageHeader
           title={employee ? [employee.first_name, employee.last_name].filter(Boolean).join(" ").trim() || employee.first_name : "Employee Profile"}
@@ -353,37 +358,41 @@ export default function EmployeeProfilePage() {
             <Badge color="blue">{tr(`${attachments.length} File${attachments.length === 1 ? "" : "s"}`)}</Badge>
           </div>
 
-          <DocumentFileDropzone
-            files={attachmentFiles}
-            onFilesChange={setAttachmentFiles}
-            onRemoveFile={(index) => setAttachmentFiles((files) => files.filter((_, itemIndex) => itemIndex !== index))}
-            onClearFiles={() => setAttachmentFiles([])}
-            multiple
-            disabled={!employee || attachmentSaving}
-            title="Drop employee documents here"
-            subtitle="Drag and drop multiple employee files, or browse from your device."
-            summaryTitle="Employee Attachment Summary"
-            summaryText="Each file is linked to this employee and kept offline-first until it can sync."
-            summaryDetails={[
-              { label: "Files Ready", value: String(attachmentFiles.length) },
-              { label: "Mode", value: "Offline-first document storage" },
-            ]}
-            emptyStateText="No employee documents selected yet."
-          />
+          {canUpdate ? (
+            <>
+              <DocumentFileDropzone
+                files={attachmentFiles}
+                onFilesChange={setAttachmentFiles}
+                onRemoveFile={(index) => setAttachmentFiles((files) => files.filter((_, itemIndex) => itemIndex !== index))}
+                onClearFiles={() => setAttachmentFiles([])}
+                multiple
+                disabled={!employee || attachmentSaving}
+                title="Drop employee documents here"
+                subtitle="Drag and drop multiple employee files, or browse from your device."
+                summaryTitle="Employee Attachment Summary"
+                summaryText="Each file is linked to this employee and kept offline-first until it can sync."
+                summaryDetails={[
+                  { label: "Files Ready", value: String(attachmentFiles.length) },
+                  { label: "Mode", value: "Offline-first document storage" },
+                ]}
+                emptyStateText="No employee documents selected yet."
+              />
 
-          <div className="mt-4 flex justify-end">
-            <button
-              type="button"
-              disabled={!employee || attachmentFiles.length === 0 || attachmentSaving}
-              onClick={handleAttachmentUpload}
-              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
-            >
-              {attachmentSaving ? tr("Uploading...") : tr("Upload Attachments")}
-            </button>
-          </div>
+              <div className="mt-4 flex justify-end">
+                <button
+                  type="button"
+                  disabled={!employee || attachmentFiles.length === 0 || attachmentSaving}
+                  onClick={handleAttachmentUpload}
+                  className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition hover:bg-blue-700 disabled:cursor-not-allowed disabled:opacity-60"
+                >
+                  {attachmentSaving ? tr("Uploading...") : tr("Upload Attachments")}
+                </button>
+              </div>
+            </>
+          ) : null}
 
           <div className="mt-6">
-            <DocumentsTable rows={attachments} loading={attachmentsLoading} onPreview={setPreviewRow} onDelete={handleAttachmentDelete} />
+            <DocumentsTable rows={attachments} loading={attachmentsLoading} onPreview={setPreviewRow} onDelete={canUpdate ? handleAttachmentDelete : undefined} />
           </div>
         </section>
 

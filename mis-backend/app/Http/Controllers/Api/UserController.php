@@ -1,8 +1,8 @@
 <?php
 
 namespace App\Http\Controllers\Api;
-use App\Http\Controllers\Controller;
 
+use App\Http\Controllers\Controller;
 use App\Http\Requests\UserRequest;
 use App\Models\User;
 use App\Support\PermanentDeleteDependencyInspector;
@@ -155,7 +155,7 @@ class UserController extends Controller
         $restored = false;
 
         if (! $user) {
-            $user = new User();
+            $user = new User;
             $user->uuid = $incomingUuid !== '' ? $incomingUuid : (string) Str::uuid();
             $created = true;
         } elseif ($user->trashed()) {
@@ -270,6 +270,7 @@ class UserController extends Controller
     {
         $roles = Role::query()
             ->select('id', 'name')
+            ->whereNull('deleted_at')
             ->orderBy('name')
             ->get()
             ->map(fn (Role $role): array => [

@@ -11,6 +11,7 @@ import { DataTable, type Column } from "@/components/ui/DataTable";
 import { FormField } from "@/components/ui/FormField";
 import { Modal } from "@/components/ui/modal";
 import { PageHeader } from "@/components/ui/PageHeader";
+import { PurchaseRequestWorkflow } from "@/components/purchase-requests/PurchaseRequestWorkflow";
 import type {
   AccountRow,
   CompanyAssetRow,
@@ -48,6 +49,7 @@ import {
 import { consumePurchaseRequestDraft } from "@/modules/purchase-requests/purchase-request-draft";
 import {
   purchaseRequestApprove,
+  purchaseRequestReview,
   purchaseRequestCreate,
   purchaseRequestDelete,
   purchaseRequestProcessPayment,
@@ -516,12 +518,13 @@ function statusBadge(status: string) {
 }
 
 export default function PurchaseRequestsPage() {
-  const { tr } = useLanguage();
+  const { tr, t } = useLanguage();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
   const permissions = useSelector((state: RootState) => state.auth.user?.permissions ?? []);
   const roles = useSelector((state: RootState) => state.auth.user?.roles ?? []);
+  const userId = useSelector((state: RootState) => state.auth.user?.id);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [lookupLoading, setLookupLoading] = useState(false);
@@ -536,6 +539,7 @@ export default function PurchaseRequestsPage() {
   const [formOpen, setFormOpen] = useState(false);
   const [receiveOpen, setReceiveOpen] = useState(false);
   const [financeOpen, setFinanceOpen] = useState(false);
+  const [workflowTarget, setWorkflowTarget] = useState<PurchaseRequestRow | null>(null);
   const [assetTypeModalOpen, setAssetTypeModalOpen] = useState(false);
   const [editing, setEditing] = useState<PurchaseRequestRow | null>(null);
   const [pendingDelete, setPendingDelete] = useState<PurchaseRequestRow | null>(null);
@@ -561,6 +565,7 @@ export default function PurchaseRequestsPage() {
     () => hasAnyRole(roles, "Admin") || permissions.includes("inventory.approve") || permissions.includes("purchase_requests.approve"),
     [permissions, roles]
   );
+  const canReview = permissions.includes("purchase_requests.review") || hasAnyRole(roles, "Admin");
   const canFinance = useMemo(
     () => hasAnyRole(roles, ["Admin", "Accountant"]) || permissions.includes("purchase_requests.finance"),
     [permissions, roles]
@@ -1164,7 +1169,7 @@ export default function PurchaseRequestsPage() {
         .map((item) => ({
           uuid: item.uuid,
           quantity_received: Number(item.quantity_receive_now),
-          actual_unit_price: item.actual_unit_price === "" ? null : Number(item.actual_unit_price),
+          actual_unit_price: receiveTarget.accounting_order_status === "approved" || item.actual_unit_price === "" ? null : Number(item.actual_unit_price),
         }))
         .filter((item) => Number.isFinite(item.quantity_received) && item.quantity_received > 0);
 
@@ -1207,6 +1212,10 @@ export default function PurchaseRequestsPage() {
     },
     [loadLocal]
   );
+  async function handleReview(row: PurchaseRequestRow) {
+    try { await purchaseRequestReview(row.uuid); await loadLocal(); }
+    catch { /* The repository displays the server's validation message. */ }
+  }
 
   const confirmDelete = useCallback(async () => {
     if (!pendingDelete) return;
@@ -1261,7 +1270,7 @@ export default function PurchaseRequestsPage() {
               )}
               {canApprove && status === "pending_admin_approval" && (
                 <>
-                  <button type="button" onClick={() => { void handleApprove(item); }} className={`${actionBtn} border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100`}>
+                  <button type="button" disabled={item.procurement_review_required && (!item.procurement_review_current || item.procurement_reviewed_by === userId)} onClick={() => { void handleApprove(item); }} className={`${actionBtn} border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 disabled:opacity-40`}>
                     Approve
                   </button>
                   <button type="button" onClick={() => { void handleReject(item); }} className={`${actionBtn} border border-slate-200 bg-slate-100 text-slate-700 hover:bg-slate-200`}>
@@ -1269,7 +1278,9 @@ export default function PurchaseRequestsPage() {
                   </button>
                 </>
               )}
-              {canFinance && status === "approved" && (
+              {canReview && status === "pending_admin_approval" && item.procurement_review_required && !item.procurement_review_current && <button type="button" onClick={() => { void handleReview(item); }} className={`${actionBtn} border border-blue-200 text-blue-700`}>{t("accounting.procurementCheck")}</button>}
+              {item.procurement_review_required && ["approved", "partial_received", "completed"].includes(status) && <button type="button" onClick={() => setWorkflowTarget(item)} className={`${actionBtn} border border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100 dark:border-blue-800 dark:bg-blue-950/30 dark:text-blue-300`}>{t(status === "completed" ? "financeSimple.workflowTitle" : "financeSimple.continuePurchase")}</button>}
+              {canFinance && status === "approved" && !item.accounting_order_status && !item.procurement_review_required && (
                 <button type="button" onClick={() => openFinance(item)} className={`${actionBtn} border border-violet-200 bg-violet-50 text-violet-700 hover:bg-violet-100`}>
                   Process Payment
                 </button>
@@ -1283,7 +1294,7 @@ export default function PurchaseRequestsPage() {
                   Print Slip
                 </button>
               )}
-              {canReceive && (status === "paid" || status === "partial_received") && (
+              {canReceive && (status === "paid" || status === "partial_received" || (status === "approved" && item.accounting_order_status === "approved")) && (
                 <button type="button" onClick={() => openReceive(item)} className={`${actionBtn} border border-emerald-200 bg-emerald-50 text-emerald-700 hover:bg-emerald-100`}>
                   Receive
                 </button>
@@ -1293,12 +1304,12 @@ export default function PurchaseRequestsPage() {
         },
       },
     ],
-    [canApprove, canCreate, canFinance, canReceive, handleApprove, handleReject, openEdit, openFinance, openReceive]
+    [canApprove, canCreate, canFinance, canReceive, canReview, handleApprove, handleReject, openEdit, openFinance, openReceive, userId, t, loadLocal]
   );
 
   return (
     <RequirePermission
-      permission={["purchase_requests.view", "purchase_requests.create", "inventory.request", "inventory.approve", "purchase_requests.approve", "purchase_requests.finance", "inventory.issue", "purchase_requests.receive"]}
+      permission={["purchase_requests.view", "purchase_requests.review", "purchase_requests.create", "inventory.request", "inventory.approve", "purchase_requests.approve", "purchase_requests.finance", "inventory.issue", "purchase_requests.receive"]}
       role={["Admin", "Storekeeper", "Warehouse Manager", "WarehouseManager", "Accountant", "Finance", "FinanceManager", "Finance Manager"]}
     >
       <div className="mx-auto max-w-[1600px] p-6 lg:p-8">
@@ -1911,7 +1922,7 @@ export default function PurchaseRequestsPage() {
                     <div className="text-xs uppercase tracking-wide text-slate-500">Estimated Unit Price</div>
                     <div className="mt-1 text-slate-700 dark:text-slate-300">{item.estimated_unit_price > 0 ? money(item.estimated_unit_price) : "-"}</div>
                   </div>
-                  <FormField
+                  {receiveTarget?.accounting_order_status === "approved" ? <p className="text-sm text-slate-500">{t("financeSimple.approvedOrderPrice")}</p> : <FormField
                     label="Actual Unit Price (USD)"
                     type="number"
                     value={item.actual_unit_price}
@@ -1922,7 +1933,7 @@ export default function PurchaseRequestsPage() {
                       }))
                     }
                     placeholder={item.estimated_unit_price > 0 ? String(item.estimated_unit_price) : "Optional"}
-                  />
+                  />}
                   <FormField
                     label="Receive Now"
                     type="number"
@@ -2001,6 +2012,15 @@ export default function PurchaseRequestsPage() {
             </button>
           </div>
         </div>
+      </Modal>
+
+      <Modal isOpen={Boolean(workflowTarget)} onClose={() => setWorkflowTarget(null)} title={workflowTarget ? `${t("financeSimple.workflowTitle")} · ${workflowTarget.request_no}` : t("financeSimple.workflowTitle")} size="xl">
+        {workflowTarget && <PurchaseRequestWorkflow
+          key={workflowTarget.uuid}
+          request={workflowTarget}
+          onReceive={(target) => { setWorkflowTarget(null); openReceive(target); }}
+          onChanged={() => { void refresh({ showLoader: false, showFailureToast: false }); }}
+        />}
       </Modal>
 
       <ConfirmDialog

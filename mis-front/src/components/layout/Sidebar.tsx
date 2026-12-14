@@ -1,57 +1,48 @@
 "use client";
-import { Activity } from "lucide-react";
+
+import { useEffect, useRef } from "react";
+import Link from "next/link";
+import { Building2, X } from "lucide-react";
 import { AnimatePresence, motion } from "framer-motion";
 import { useDispatch, useSelector } from "react-redux";
-import { RootState } from "@/store/store";
-import { setSidebarOpen } from "../../store/uiSlice";
-import SystemStatus from "../layout/SystemStatus";
-import SidebarChevron from "../layout/SidbarChevron"
-import SideContent from "../layout/SideContent"; 
+import type { RootState } from "@/store/store";
+import { setSidebarOpen } from "@/store/uiSlice";
+import SystemStatus from "./SystemStatus";
+import SidebarChevron from "./SidbarChevron";
+import SideContent from "./SideContent";
 import { useLanguage } from "../../../app/context/LanguageContext";
 
 export default function Sidebar() {
   const dispatch = useDispatch();
   const { sidebarOpen, isMobile } = useSelector((state: RootState) => state.ui);
   const { t } = useLanguage();
-
-  return (  
-    <>
-      {/* close open sidebar in mobile mode */}
-      <AnimatePresence>
-        {isMobile && sidebarOpen && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 0.5 }}
-            exit={{ opacity: 0 }}
-            onClick={() => dispatch(setSidebarOpen(false))}
-            className="fixed inset-0 z-40 bg-black lg:hidden"
-            aria-hidden
-          />
-        )}
-      </AnimatePresence>
-
-      <motion.aside className={`sidebar-shell fixed lg:static inset-y-0 left-0 z-50 flex flex-col border-r border-slate-200 bg-white text-slate-600 transition-all duration-300 ease-in-out dark:border-[#2a2a3e] dark:bg-[#12121a] dark:text-slate-300 ${sidebarOpen ? "w-64" : "w-20"} ${isMobile && !sidebarOpen ? "-translate-x-full" : "translate-x-0"}`}>
-        <div className="sidebar-brand h-16 flex items-center px-6 border-b border-slate-200 dark:border-[#2a2a3e]">
-          <div className="flex items-center gap-3 overflow-hidden">
-            <div className="relative flex h-8 w-8 flex-shrink-0 items-center justify-center rounded bg-blue-500/10 text-blue-600 dark:bg-blue-500/20 dark:text-blue-400">
-              <Activity className="h-5 w-5" />
-              <span className="absolute -right-1 -top-1 h-2 w-2 animate-pulse rounded-full bg-emerald-500" />
-            </div>
-            <motion.div animate={{ opacity: sidebarOpen ? 1 : 0, display: sidebarOpen ? "block" : "none" }} className="whitespace-nowrap">
-              <h1 className="text-sm font-bold tracking-wider text-slate-900 dark:text-white">{t("layout.sidebar.brand", "MIS SYSTEM")}</h1>
-            </motion.div>
-          </div>
-        </div>
-
-        <SideContent />
-
-        {sidebarOpen && (
-         <SystemStatus />
-        )}
-        {!isMobile && (
-         <SidebarChevron />
-        )}
-      </motion.aside>
-    </>
-  );
+  const aside = useRef<HTMLElement>(null);
+  useEffect(() => {
+    if (!isMobile || !sidebarOpen) return;
+    aside.current?.querySelector<HTMLInputElement>("input")?.focus();
+    const keyboard = (event: KeyboardEvent) => {
+      if (event.key === "Escape") dispatch(setSidebarOpen(false));
+      if (event.key !== "Tab") return;
+      const elements = aside.current?.querySelectorAll<HTMLElement>('a[href],button:not([disabled]),input:not([disabled])');
+      if (!elements?.length) return;
+      const first = elements[0];
+      const last = elements[elements.length - 1];
+      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last.focus(); }
+      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first.focus(); }
+    };
+    document.addEventListener("keydown", keyboard);
+    return () => { document.removeEventListener("keydown", keyboard); document.querySelector<HTMLButtonElement>('.topnav-shell button[aria-controls="workspace-navigation"]')?.focus(); };
+  }, [dispatch, isMobile, sidebarOpen]);
+  return <>
+    <AnimatePresence>{isMobile && sidebarOpen && <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }} onClick={() => dispatch(setSidebarOpen(false))} className="fixed inset-0 bg-black/45 backdrop-blur-sm" style={{ position: "fixed", zIndex: 40 }} aria-hidden="true" />}</AnimatePresence>
+    <aside ref={aside} id="workspace-navigation" className="sidebar-shell flex flex-col" data-no-auto-translate="true" data-expanded={sidebarOpen} style={{ position: isMobile ? "fixed" : "relative", zIndex: 50 }} aria-label={t("dashboardDesign.navigation")} aria-hidden={isMobile && !sidebarOpen ? true : undefined} inert={isMobile && !sidebarOpen ? true : undefined}>
+      <div className="sidebar-brand">
+        <Link href="/" className="sidebar-brand-mark" aria-label={t("layout.sidebar.brand", "MIS SYSTEM")} onClick={() => { if (isMobile) dispatch(setSidebarOpen(false)); }}><Building2 size={22} strokeWidth={1.7} /></Link>
+        {sidebarOpen && <div className="min-w-0"><p className="sidebar-brand-name">{t("layout.sidebar.brand", "MIS SYSTEM")}</p><p className="sidebar-brand-note">{t("dashboardDesign.brandNote")}</p></div>}
+        {isMobile ? <button type="button" className="sidebar-collapse" onClick={() => dispatch(setSidebarOpen(false))} aria-label={t("dashboardDesign.closeMenu")}><X size={17} /></button> : <SidebarChevron />}
+      </div>
+      <SideContent />
+      {sidebarOpen && <SystemStatus />}
+    </aside>
+  </>;
 }

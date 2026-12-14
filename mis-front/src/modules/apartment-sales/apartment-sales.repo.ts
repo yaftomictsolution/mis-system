@@ -298,6 +298,9 @@ function sanitizeApartmentSale(input: unknown): ApartmentSaleRow {
     refund_amount: toMoney(refundAmountRaw),
     remaining_debt_after_termination: toMoney(remainingDebtAfterTerminationRaw),
     actual_net_revenue: toMoney(actualNetRevenueRaw),
+    revenue_recognition_status: r.revenue_recognition_status === "recognized" ? "recognized" : r.revenue_recognition_status === "accountant_review" ? "accountant_review" : "awaiting_handover",
+    recognized_company_revenue: toMoney(r.recognized_company_revenue),
+    accounting_receivable: r.accounting_receivable == null ? null : toMoney(r.accounting_receivable),
     net_price: toMoney(r.net_price ?? totalPrice - discount),
     installments_count: toInt(r.installments_count),
     installments_paid_total: toMoney(r.installments_paid_total),
@@ -523,7 +526,7 @@ function getApiErrorMessage(error: unknown): string {
   return "Validation failed on server.";
 }
 
-const isValidationError = (status?: number) => status === 409 || status === 422;
+const isValidationError = (status?: number) => status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429;
 
 async function removeLatestQueueItem(uuid: string, action: "create" | "update"): Promise<void> {
   const items = await db.sync_queue.where("uuid").equals(uuid).toArray();
@@ -1538,12 +1541,19 @@ export async function apartmentSaleReject(uuid: string): Promise<ApartmentSaleRo
 export async function apartmentSaleHandoverKey(uuid: string): Promise<ApartmentSaleRow> {
   const existing = await db.apartment_sales.get(uuid);
   if (!existing) throw new Error("Apartment sale not found locally");
+  if (existing.key_handover_status === "handed_over") return existing;
 
   if (!isOnline() || (await hasPendingSaleCreate(uuid))) {
     const status = String(existing.status ?? "").trim().toLowerCase();
     if (status === "pending") throw new Error("Admin approval is required before key handover.");
     if (status === "cancelled" || status === "terminated" || status === "defaulted") {
       throw new Error("Cannot hand over keys for cancelled/terminated/defaulted sale.");
+    }
+    if (existing.payment_type === "installment" && !(await localInstallmentsForSale(existing)).some((row) => row.paid_amount > 0)) {
+      throw new Error("At least one installment payment must be recorded before key handover.");
+    }
+    if (existing.payment_type !== "installment" && status !== "completed") {
+      throw new Error("Full-payment sale must be completed before key handover.");
     }
     const now = Date.now();
     const saved: ApartmentSaleRow = {
@@ -1555,7 +1565,7 @@ export async function apartmentSaleHandoverKey(uuid: string): Promise<ApartmentS
     };
     await db.apartment_sales.put(saved);
     await syncLocalApartmentSnapshotForSale(saved.apartment_id);
-    await enqueueSaleWorkflow(uuid, "handover_key");
+    await enqueueSaleWorkflow(uuid, "handover_key", { key_handover_at: new Date(now).toISOString() });
     notifySuccess("Apartment key handover saved offline. It will sync when online.");
     return saved;
   }

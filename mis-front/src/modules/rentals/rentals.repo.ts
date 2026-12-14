@@ -47,13 +47,14 @@ export type RentalCreateInput = {
   contract_start: string;
   contract_end?: string;
   monthly_rent: number;
+  tax_withholding_applicable?: boolean;
   advance_months: number;
   notes?: string;
   status?: "pending" | "draft" | "advance_pending" | "active" | "pending_admin_approval";
 };
 
 export type RentalUpdateInput = Partial<
-  Pick<RentalCreateInput, "contract_start" | "contract_end" | "monthly_rent" | "advance_months">
+  Pick<RentalCreateInput, "contract_start" | "contract_end" | "monthly_rent" | "tax_withholding_applicable" | "advance_months">
 > & {
   status?:
     | "pending"
@@ -196,6 +197,7 @@ function sanitizeRental(input: unknown): ApartmentRentalRow {
     contract_start: toTs(r.contract_start),
     contract_end: r.contract_end ? toTs(r.contract_end) : null,
     monthly_rent: toMoney(r.monthly_rent),
+    tax_withholding_applicable: r.tax_withholding_applicable !== false,
     advance_months: Math.max(1, toInt(r.advance_months || 3, 3)),
     advance_required_amount: toMoney(r.advance_required_amount),
     advance_paid_amount: toMoney(r.advance_paid_amount),
@@ -342,6 +344,7 @@ function createPayload(input: RentalCreateInput): Obj {
     contract_start: input.contract_start,
     contract_end: input.contract_end || null,
     monthly_rent: toMoney(input.monthly_rent),
+    tax_withholding_applicable: input.tax_withholding_applicable !== false,
     advance_months: Math.max(1, Math.min(12, Math.trunc(input.advance_months || 3))),
     notes: (input.notes ?? "").trim() || null,
     status: ["pending", "pending_admin_approval", "draft", "advance_pending", "active"].includes(status) ? status : "pending",

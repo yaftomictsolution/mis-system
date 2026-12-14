@@ -15,8 +15,7 @@ class MunicipalityWorkflowController extends Controller
     public function __construct(
         private readonly ApartmentSaleFinancialService $financials,
         private readonly MunicipalityWorkflowService $workflow
-    ) {
-    }
+    ) {}
 
     public function showLetter(string $uuid): JsonResponse
     {
@@ -98,11 +97,12 @@ class MunicipalityWorkflowController extends Controller
     public function storeReceipt(Request $request, string $uuid): JsonResponse
     {
         $validated = $request->validate([
+            'uuid' => ['nullable', 'uuid'],
             'amount' => ['required', 'numeric', 'min:0.01'],
             'payment_date' => ['nullable', 'date'],
             'payment_method' => ['nullable', 'in:cash,bank,transfer,cheque'],
-            'receipt_no' => ['nullable', 'string', 'max:50'],
-            'account_id' => ['nullable', 'integer', 'min:1', 'exists:accounts,id'],
+            'receipt_no' => ['required', 'string', 'max:50'],
+            'account_id' => ['prohibited'],
             'notes' => ['nullable', 'string'],
         ]);
 
@@ -160,7 +160,7 @@ class MunicipalityWorkflowController extends Controller
 
     private function receiptPayload(MunicipalityReceipt $receipt): array
     {
-        return $receipt->only([
+        return [...$receipt->only([
             'id',
             'uuid',
             'apartment_sale_id',
@@ -168,6 +168,7 @@ class MunicipalityWorkflowController extends Controller
             'payment_date',
             'amount',
             'payment_method',
+            'payment_source',
             'notes',
             'received_by',
             'account_id',
@@ -177,7 +178,7 @@ class MunicipalityWorkflowController extends Controller
             'account_amount',
             'created_at',
             'updated_at',
-        ]);
+        ]), 'payment_date' => $receipt->payment_date?->toDateString()];
     }
 
     private function isApprovalPending(ApartmentSale $sale): bool

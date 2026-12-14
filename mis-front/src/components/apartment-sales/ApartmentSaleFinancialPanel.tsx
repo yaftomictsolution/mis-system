@@ -1,6 +1,7 @@
 ﻿"use client";
 
 import { useState, type Dispatch, type SetStateAction } from "react";
+import { useLanguage } from "@/../app/context/LanguageContext";
 import { DocumentFileDropzone } from "@/components/documents/DocumentFileDropzone";
 import { FormField } from "@/components/ui/FormField";
 import { Modal } from "@/components/ui/modal";
@@ -26,7 +27,6 @@ export type ReceiptFormData = {
   amount: string;
   payment_date: string;
   payment_method: "cash" | "bank" | "transfer" | "cheque";
-  account_id: string;
   receipt_no: string;
   notes: string;
   attachment_files: File[];
@@ -58,7 +58,6 @@ export const createEmptyReceiptForm = (): ReceiptFormData => ({
   amount: "",
   payment_date: new Date().toISOString().slice(0, 10),
   payment_method: "cash",
-  account_id: "",
   receipt_no: "",
   notes: "",
   attachment_files: [],
@@ -90,7 +89,9 @@ type ApartmentSaleFinancialPanelProps = {
   onPrintLetter: () => void;
   receiptForm: ReceiptFormData;
   receiptRows: MunicipalityReceipt[];
-  accountOptions: Array<{ value: string; label: string }>;
+  revenueStatus?: "recognized" | "awaiting_handover" | "accountant_review";
+  recognizedRevenue?: number;
+  accountingReceivable?: number | null;
   receiptLoading: boolean;
   receiptSaving: boolean;
   receiptError: string | null;
@@ -127,7 +128,9 @@ export default function ApartmentSaleFinancialPanel({
   onPrintLetter,
   receiptForm,
   receiptRows,
-  accountOptions,
+  revenueStatus,
+  recognizedRevenue,
+  accountingReceivable,
   receiptLoading,
   receiptSaving,
   receiptError,
@@ -137,6 +140,7 @@ export default function ApartmentSaleFinancialPanel({
   companyInstallmentRows,
   companyInstallmentLoading,
 }: ApartmentSaleFinancialPanelProps) {
+  const { t } = useLanguage();
   const [receiptModalOpen, setReceiptModalOpen] = useState(false);
   const [receiptAttachmentModalOpen, setReceiptAttachmentModalOpen] = useState(false);
   const [selectedReceipt, setSelectedReceipt] = useState<MunicipalityReceipt | null>(null);
@@ -209,6 +213,14 @@ export default function ApartmentSaleFinancialPanel({
         <p className="text-sm text-slate-500">Financial breakdown is not available for this sale yet.</p>
       ) : (
         <>
+          <div className="mb-5 rounded-lg border border-slate-200 bg-slate-50 px-4 py-3 text-sm text-slate-700 dark:border-[#2a2a3e] dark:bg-[#0f111a] dark:text-slate-200">
+            <p>{t("accounting.salePolicy")}</p>
+            <p className="mt-2 font-medium">
+              {revenueStatus === "recognized"
+                ? `${t("accounting.revenue")}: ${money(recognizedRevenue ?? 0)} · ${t("accounting.receivables")}: ${money(accountingReceivable ?? 0)}`
+                : t(revenueStatus === "accountant_review" ? "accounting.resaleReview" : "accounting.awaitingHandover")}
+            </p>
+          </div>
           {workflowBlockedReason && (
             <div className="mb-5 rounded-lg border border-amber-200 bg-amber-50/80 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
               {workflowBlockedReason}
@@ -270,7 +282,7 @@ export default function ApartmentSaleFinancialPanel({
           {financialError && <p className="mt-2 text-sm text-red-600">{financialError}</p>}
 
           <div className="mt-6 border-t border-slate-200 pt-5 dark:border-[#2a2a3e]">
-            <h3 className="text-base font-semibold text-slate-900 dark:text-white">Company Share Installments (85%)</h3>
+            <h3 className="text-base font-semibold text-slate-900 dark:text-white">{t("accounting.companyInstallments")}</h3>
             <p className="mt-1 text-sm text-slate-500">
               Installment-level company share tracking derived from each installment amount and paid amount.
             </p>
@@ -281,9 +293,7 @@ export default function ApartmentSaleFinancialPanel({
                   <tr>
                     <th className="px-3 py-2">Installment #</th>
                     <th className="px-3 py-2">Due Date</th>
-                    <th className="px-3 py-2">Installment</th>
-                    <th className="px-3 py-2">Paid</th>
-                    <th className="px-3 py-2">Company 85%</th>
+                    <th className="px-3 py-2">{t("accounting.companyAmount")}</th>
                     <th className="px-3 py-2">Company Paid</th>
                     <th className="px-3 py-2">Company Remaining</th>
                     <th className="px-3 py-2">Status</th>
@@ -292,13 +302,13 @@ export default function ApartmentSaleFinancialPanel({
                 <tbody>
                   {companyInstallmentLoading ? (
                     <tr>
-                      <td className="px-3 py-3 text-slate-500" colSpan={8}>
+                      <td className="px-3 py-3 text-slate-500" colSpan={6}>
                         Loading company installment rows...
                       </td>
                     </tr>
                   ) : companyInstallmentRows.length === 0 ? (
                     <tr>
-                      <td className="px-3 py-3 text-slate-500" colSpan={8}>
+                      <td className="px-3 py-3 text-slate-500" colSpan={6}>
                         No installment rows found for this sale.
                       </td>
                     </tr>
@@ -307,8 +317,6 @@ export default function ApartmentSaleFinancialPanel({
                       <tr key={row.uuid} className="border-t border-slate-200 dark:border-[#2a2a3e]">
                         <td className="px-3 py-2 font-medium text-slate-900 dark:text-white">{row.installment_no}</td>
                         <td className="px-3 py-2 text-slate-600 dark:text-slate-300">{toDate(row.due_date)}</td>
-                        <td className="px-3 py-2 text-slate-600 dark:text-slate-300">{money(row.amount)}</td>
-                        <td className="px-3 py-2 text-slate-600 dark:text-slate-300">{money(row.paid_amount)}</td>
                         <td className="px-3 py-2 text-slate-600 dark:text-slate-300">{money(row.company_share_amount)}</td>
                         <td className="px-3 py-2 text-slate-600 dark:text-slate-300">{money(row.company_share_paid)}</td>
                         <td className="px-3 py-2 font-medium text-slate-900 dark:text-white">{money(row.company_share_remaining)}</td>
@@ -324,9 +332,9 @@ export default function ApartmentSaleFinancialPanel({
           <div className="mt-6 border-t border-slate-200 pt-5 dark:border-[#2a2a3e]">
             <div className="flex flex-wrap items-start justify-between gap-3">
               <div>
-                <h3 className="text-base font-semibold text-slate-900 dark:text-white">Municipality Receipts</h3>
+                <h3 className="text-base font-semibold text-slate-900 dark:text-white">{t("accounting.customerMunicipalityReceipts")}</h3>
                 <p className="mt-1 text-sm text-slate-500">
-                  Record municipality payments. Each receipt automatically updates remaining municipality and apartment status.
+                  {t("accounting.municipalityReceiptHelp")}
                 </p>
                 <p className="mt-1 text-xs text-slate-500">
                   Remaining municipality: <span className="font-semibold">{money(Math.max(0, remainingMunicipality))}</span>
@@ -432,17 +440,10 @@ export default function ApartmentSaleFinancialPanel({
                   required
                 />
                 <FormField
-                  label="Payment Account"
-                  type="select"
-                  value={receiptForm.account_id}
-                  onChange={(value) => onReceiptFormChange((prev) => ({ ...prev, account_id: String(value) }))}
-                  options={accountOptions}
-                  required
-                />
-                <FormField
-                  label="Receipt No (optional)"
+                  label={t("accounting.officialMunicipalityReceipt")}
                   value={receiptForm.receipt_no}
                   onChange={(value) => onReceiptFormChange((prev) => ({ ...prev, receipt_no: String(value) }))}
+                  required
                 />
                 <FormField
                   label="Notes (optional)"

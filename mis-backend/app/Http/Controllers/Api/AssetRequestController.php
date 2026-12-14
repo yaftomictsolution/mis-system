@@ -12,8 +12,8 @@ use App\Models\CompanyAsset;
 use App\Models\Employee;
 use App\Models\User;
 use App\Services\InventoryRequestApprovalAlertService;
-use App\Support\WorkflowRequesterResolver;
 use App\Support\PermanentDeleteDependencyInspector;
+use App\Support\WorkflowRequesterResolver;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Str;
@@ -24,8 +24,7 @@ class AssetRequestController extends Controller
 
     public function __construct(
         private readonly InventoryRequestApprovalAlertService $approvalAlerts
-    ) {
-    }
+    ) {}
 
     public function index(Request $request): JsonResponse
     {
@@ -40,7 +39,7 @@ class AssetRequestController extends Controller
 
         $offline = $request->boolean('offline');
         $since = $validated['since'] ?? null;
-        $includeDeleted = $offline || !is_null($since);
+        $includeDeleted = $offline || ! is_null($since);
 
         $query = AssetRequest::query()
             ->with([
@@ -134,7 +133,7 @@ class AssetRequestController extends Controller
 
         $created = false;
         if (! $assetRequest) {
-            $assetRequest = new AssetRequest();
+            $assetRequest = new AssetRequest;
             $assetRequest->uuid = $incomingUuid !== '' ? $incomingUuid : (string) Str::uuid();
             $assetRequest->request_no = $this->nextRequestNo();
             $assetRequest->requested_at = now();
@@ -520,7 +519,12 @@ class AssetRequestController extends Controller
             return true;
         }
 
-        if (! $user->hasRole('ProjectManager') && ! $user->can('inventory.request')) {
+        if (
+            ! $user->hasRole('ProjectManager')
+            && ! $user->can('inventory.request')
+            && ! $user->can('asset_requests.create')
+            && ! $user->can('asset_requests.update')
+        ) {
             return false;
         }
 
@@ -568,12 +572,12 @@ class AssetRequestController extends Controller
 
     private function nextRequestNo(): string
     {
-        return 'AR-' . str_pad((string) ((int) AssetRequest::withTrashed()->max('id') + 1), 6, '0', STR_PAD_LEFT);
+        return 'AR-'.str_pad((string) ((int) AssetRequest::withTrashed()->max('id') + 1), 6, '0', STR_PAD_LEFT);
     }
 
     private function nextAllocationReceiptNo(): string
     {
-        return 'AIR-' . str_pad((string) ((int) AssetRequest::withTrashed()->whereNotNull('allocation_receipt_no')->count() + 1), 6, '0', STR_PAD_LEFT);
+        return 'AIR-'.str_pad((string) ((int) AssetRequest::withTrashed()->whereNotNull('allocation_receipt_no')->count() + 1), 6, '0', STR_PAD_LEFT);
     }
 
     private function assetStatusFromQuantities(CompanyAsset $asset): string

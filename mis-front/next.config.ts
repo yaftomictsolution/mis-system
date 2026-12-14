@@ -82,9 +82,14 @@ const STATIC_APP_ROUTES = [
   "/login",
   "/offline",
   "/account-settings",
+  "/accounts",
+  "/accounting",
+  "/procurement-accounting",
+  "/project-costing",
   "/apartment-sale-financial",
   "/apartment-sales",
   "/apartments",
+  "/attendance",
   "/crm",
   "/customers",
   "/customers/detail",
@@ -92,8 +97,11 @@ const STATIC_APP_ROUTES = [
   "/documents",
   "/asset-requests",
   "/employees",
+  "/expenses",
+  "/exchange-rates",
   "/inventory-requests",
   "/inventory-movements",
+  "/project-contracts",
   "/purchase-requests",
   "/warehouse-stock",
   "/installments",
@@ -115,6 +123,7 @@ const STATIC_APP_ROUTES = [
   "/reports/payroll",
   "/reports/accounts",
   "/reports/projects",
+  "/reports/project-contracts",
   "/reports/inventory",
   "/reports/material-requests",
   "/reports/purchase-requests",
@@ -160,7 +169,7 @@ const withPWA = withPWAInit({
         /\.(?:js|css|woff2|png|jpg|jpeg|svg|ico)$/i.test(url.pathname),
       handler: "CacheFirst",
       options: {
-        cacheName: "static-assets",
+        cacheName: `static-assets-${APP_CACHE_VERSION}`,
         expiration: { maxEntries: 200, maxAgeSeconds: 30 * 24 * 60 * 60 },
       },
     },
@@ -176,7 +185,7 @@ const withPWA = withPWAInit({
       },
       handler: "StaleWhileRevalidate",
       options: {
-        cacheName: "pages",
+        cacheName: `pages-${APP_CACHE_VERSION}`,
         expiration: { maxEntries: 100, maxAgeSeconds: 7 * 24 * 60 * 60 },
       },
     },
@@ -184,9 +193,16 @@ const withPWA = withPWAInit({
       urlPattern: /\/\?_rsc=|\/_next\/.*\?_rsc=/,
       handler: "StaleWhileRevalidate",
       options: {
-        cacheName: "rsc",
+        cacheName: `rsc-${APP_CACHE_VERSION}`,
         expiration: { maxEntries: 50, maxAgeSeconds: 7 * 24 * 60 * 60 },
       },
+    },
+    {
+      // Financial snapshots are user-scoped in IndexedDB, never shared HTTP caches.
+      urlPattern: buildUrlPattern(apiOrigin ? escapeRegExp(apiOrigin) : "https?:\\/\\/[^/]+", `${apiPrefix}accounting/`),
+      handler: "NetworkOnly",
+      method: "GET",
+      options: {},
     },
     {
       // Backend API GET requests. This works for localhost, same-origin reverse proxies,
@@ -195,7 +211,9 @@ const withPWA = withPWAInit({
       handler: "NetworkFirst",
       method: "GET",
       options: {
-        cacheName: "api-get",
+        // Rotate API responses with the frontend build. IndexedDB remains the
+        // durable offline data source and is not cleared by this change.
+        cacheName: `api-get-${APP_CACHE_VERSION}`,
         expiration: { maxEntries: 200, maxAgeSeconds: 24 * 60 * 60 },
       },
     },
@@ -219,6 +237,7 @@ const withPWA = withPWAInit({
 });
 
 const nextConfig: NextConfig = {
+  devIndicators: { position: "bottom-right" },
   env: {
     NEXT_PUBLIC_APP_CACHE_VERSION: APP_CACHE_VERSION,
   },

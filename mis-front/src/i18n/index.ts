@@ -1,4 +1,5 @@
 import { translateUiText } from "@/lib/uiTranslations";
+import { translateAccountingText } from "@/i18n/messages/accounting";
 import { translateLegacyText } from "@/i18n/legacyText";
 import { LANGUAGE_EVENT, LANGUAGE_STORAGE_KEY, SYSTEM_PREFS_KEY, resources } from "@/i18n/resources";
 import type {
@@ -13,7 +14,9 @@ function isTranslationLeaf(value: unknown): value is TranslationLeaf {
   if (typeof value === "string") return true;
   if (!value || typeof value !== "object" || Array.isArray(value)) return false;
 
-  return "other" in value;
+  // A module can have an "other" label without being a plural message.
+  const pluralKeys = new Set(["zero", "one", "two", "other"]);
+  return "other" in value && Object.entries(value).every(([key, text]) => pluralKeys.has(key) && typeof text === "string");
 }
 
 function normalizeLanguage(value: unknown): AppLanguage {
@@ -88,11 +91,16 @@ function getNestedValue(tree: TranslationTree, path: string): TranslationLeaf | 
   const segments = path.split(".").filter(Boolean);
   let current: TranslationTree | TranslationLeaf | undefined = tree;
 
-  for (const segment of segments) {
+  for (const [index, segment] of segments.entries()) {
     if (!current || isTranslationLeaf(current) || typeof current !== "object") {
       return undefined;
     }
 
+    // Tax rule labels use literal keys such as "taxRule_brt.rate_percent".
+    if (!(segment in current)) {
+      const literal = current[segments.slice(index).join(".")];
+      return isTranslationLeaf(literal) ? literal : undefined;
+    }
     current = current[segment] as TranslationTree | TranslationLeaf | undefined;
   }
 
@@ -138,6 +146,9 @@ export function translateKey(language: AppLanguage, key: string, options: Transl
 
 export function translateText(language: AppLanguage, value: string): string {
   if (language !== "dari") return value;
+
+  const accountingText = translateAccountingText(value);
+  if (accountingText) return accountingText;
 
   const legacyTranslated = translateLegacyText(language, value);
   if (legacyTranslated && legacyTranslated !== value) {

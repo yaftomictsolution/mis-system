@@ -16,11 +16,13 @@ use App\Models\User;
 use App\Services\AccountLedgerService;
 use App\Services\InventoryRequestApprovalAlertService;
 use App\Services\MaterialStockService;
+use App\Services\ProcurementAccountingService;
 use App\Support\PermanentDeleteDependencyInspector;
 use App\Support\WorkflowRequesterResolver;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -32,8 +34,7 @@ class PurchaseRequestController extends Controller
         private readonly MaterialStockService $materialStocks,
         private readonly InventoryRequestApprovalAlertService $approvalAlerts,
         private readonly AccountLedgerService $accountLedgerService
-    ) {
-    }
+    ) {}
 
     public function index(Request $request): JsonResponse
     {
@@ -160,7 +161,7 @@ class PurchaseRequestController extends Controller
 
         $created = false;
         if (! $purchaseRequest) {
-            $purchaseRequest = new PurchaseRequest();
+            $purchaseRequest = new PurchaseRequest;
             $purchaseRequest->uuid = $incomingUuid !== '' ? $incomingUuid : (string) Str::uuid();
             $purchaseRequest->request_no = $this->nextRequestNo();
             $purchaseRequest->requested_at = now();
@@ -285,48 +286,69 @@ class PurchaseRequestController extends Controller
         ]);
     }
 
+    public function review(Request $request, string $uuid): JsonResponse
+    {
+        $purchaseRequest = DB::transaction(function () use ($request, $uuid) {
+            $row = PurchaseRequest::query()->where('uuid', $uuid)->lockForUpdate()->firstOrFail();
+            if (! $this->isEditable($row->status)) {
+                throw ValidationException::withMessages(['request' => 'Only pending purchase requests can be checked.']);
+            }
+            $row->procurement_reviewed_by = $request->user()->id;
+            $row->procurement_reviewed_at = now();
+            $row->procurement_review_hash = $row->procurementFingerprint();
+            $row->save();
+
+            return $row;
+        });
+        $this->approvalAlerts->notifyForPurchaseRequest($purchaseRequest, true);
+
+        return response()->json(['data' => $this->payload($purchaseRequest)]);
+    }
+
     public function approve(Request $request, string $uuid): JsonResponse
     {
         if (! $this->canApprovePurchase($request->user())) {
             return response()->json(['message' => 'Only Admin or purchase approvers can approve purchase requests.'], 403);
         }
 
-        $purchaseRequest = PurchaseRequest::query()->with('items')->where('uuid', $uuid)->firstOrFail();
-        if ($purchaseRequest->status !== 'pending') {
-            return response()->json(['message' => 'Only pending purchase requests can be approved.'], 409);
-        }
-
-        foreach ($purchaseRequest->items as $item) {
-            if ((float) $item->quantity_approved <= 0) {
-                $item->quantity_approved = $item->quantity_requested;
-                $item->save();
+        return DB::transaction(function () use ($request, $uuid) {
+            $purchaseRequest = PurchaseRequest::query()->with('items')->where('uuid', $uuid)->lockForUpdate()->firstOrFail();
+            if ($purchaseRequest->status !== 'pending') {
+                return response()->json(['message' => 'Only pending purchase requests can be approved.'], 409);
             }
-        }
 
-        $purchaseRequest->status = 'approved';
-        $purchaseRequest->approved_by_user_id = $request->user()?->id;
-        $purchaseRequest->approved_at = now();
-        $purchaseRequest->save();
+            foreach ($purchaseRequest->items as $item) {
+                if ((float) $item->quantity_approved <= 0) {
+                    $item->quantity_approved = $item->quantity_requested;
+                    $item->save();
+                }
+            }
 
-        $fresh = $purchaseRequest->fresh([
-            'sourceMaterialRequest',
-            'project',
-            'warehouse',
-            'vendor',
-            'requestedByEmployee',
-            'approvedByUser',
-            'receivedByUser',
-            'items.material',
-            'items.companyAsset',
-        ]);
+            $purchaseRequest->status = 'approved';
+            $purchaseRequest->approved_by_user_id = $request->user()?->id;
+            $purchaseRequest->approved_at = now();
+            $purchaseRequest->save();
 
-        if ($fresh) {
-            $this->approvalAlerts->notifyFinanceForPurchasePayment($fresh);
-        }
+            $fresh = $purchaseRequest->fresh([
+                'sourceMaterialRequest',
+                'project',
+                'warehouse',
+                'vendor',
+                'requestedByEmployee',
+                'approvedByUser',
+                'receivedByUser',
+                'items.material',
+                'items.companyAsset',
+            ]);
 
-        return response()->json([
-            'data' => $this->payload($fresh ?? $purchaseRequest),
-        ]);
+            if ($fresh) {
+                $this->approvalAlerts->notifyFinanceForPurchasePayment($fresh);
+            }
+
+            return response()->json([
+                'data' => $this->payload($fresh ?? $purchaseRequest),
+            ]);
+        });
     }
 
     public function reject(Request $request, string $uuid): JsonResponse
@@ -367,12 +389,19 @@ class PurchaseRequestController extends Controller
         }
 
         $purchaseRequest = PurchaseRequest::query()->with('items')->where('uuid', $uuid)->firstOrFail();
+        if ($purchaseRequest->procurement_review_required) {
+            return response()->json(['message' => 'Create an approved purchase order, receive goods and pay a matched supplier invoice from Procurement Accounting.'], 409);
+        }
         if ($purchaseRequest->status !== 'approved') {
             return response()->json(['message' => 'Only approved purchase requests can be paid.'], 409);
         }
 
         if ($purchaseRequest->payment_account_transaction_id) {
             return response()->json(['message' => 'This purchase request already has a posted payment.'], 409);
+        }
+
+        if (Schema::hasTable('purchase_orders') && DB::table('purchase_orders')->where('purchase_request_id', $purchaseRequest->id)->exists()) {
+            return response()->json(['message' => 'This request uses a purchase order. Pay its approved supplier invoice from Procurement Accounting instead.'], 409);
         }
 
         $validated = $request->validated();
@@ -453,6 +482,17 @@ class PurchaseRequestController extends Controller
             return response()->json(['message' => 'Only approved or paid purchase requests can be received.'], 409);
         }
 
+        $requiresPayment = $purchaseRequest->items->contains(
+            fn (PurchaseRequestItem $item): bool => (float) ($item->estimated_line_total ?? 0) > 0
+                || (float) ($item->estimated_unit_price ?? 0) > 0
+        );
+        $hasAccountingOrder = Schema::hasTable('purchase_orders') && DB::table('purchase_orders')->where('purchase_request_id', $purchaseRequest->id)->where('status', 'approved')->exists();
+        if ($purchaseRequest->status === 'approved' && $requiresPayment && ! $hasAccountingOrder) {
+            return response()->json([
+                'message' => 'Finance payment must be processed before priced purchase items can be received.',
+            ], 409);
+        }
+
         $validated = $request->validated();
         $requestedItems = collect($validated['items'] ?? []);
         $receiveDate = $request->filled('receive_date') ? $request->date('receive_date') : now();
@@ -497,6 +537,15 @@ class PurchaseRequestController extends Controller
         }
 
         DB::transaction(function () use ($purchaseRequest, $requestedItems, $receiveDate, $receivedByUserId, $validated): void {
+            if (Schema::hasTable('ledger_accounts')) {
+                DB::table('ledger_accounts')->orderBy('id')->lockForUpdate()->first();
+            }
+            $purchaseRequest = PurchaseRequest::with(['items.material', 'items.companyAsset'])->lockForUpdate()->findOrFail($purchaseRequest->id);
+            $accountingOrder = Schema::hasTable('purchase_orders') ? DB::table('purchase_orders')->where('purchase_request_id', $purchaseRequest->id)->where('status', 'approved')->first() : null;
+            $orderedItems = $accountingOrder ? collect(json_decode($accountingOrder->items, true)) : collect();
+            if (! in_array($purchaseRequest->status, ['approved', 'paid', 'partial_received'], true)) {
+                throw ValidationException::withMessages(['items' => 'This purchase request is no longer available for receiving.']);
+            }
             foreach ($requestedItems as $input) {
                 /** @var PurchaseRequestItem|null $item */
                 $item = $purchaseRequest->items->firstWhere('uuid', (string) ($input['uuid'] ?? ''));
@@ -505,12 +554,22 @@ class PurchaseRequestController extends Controller
                 }
 
                 $quantityReceived = $this->normalizeItemQuantity($item->item_kind, $input['quantity_received'] ?? 0);
+                if ($quantityReceived > round((float) $item->quantity_approved - (float) $item->quantity_received, 2)) {
+                    throw ValidationException::withMessages(['items' => 'Received quantity exceeds approved remaining quantity.']);
+                }
                 $notes = isset($validated['notes']) ? trim((string) $validated['notes']) ?: null : null;
                 $actualUnitPrice = array_key_exists('actual_unit_price', $input) && $input['actual_unit_price'] !== null
                     ? round(max(0, (float) $input['actual_unit_price']), 2)
                     : ($item->actual_unit_price !== null
                         ? round(max(0, (float) $item->actual_unit_price), 2)
                         : ($item->estimated_unit_price !== null ? round(max(0, (float) $item->estimated_unit_price), 2) : null));
+                if ($accountingOrder) {
+                    $snapshot = $orderedItems->firstWhere('id', $item->id);
+                    if (! $snapshot || (float) $snapshot['unit_price'] <= 0) {
+                        throw ValidationException::withMessages(['items' => 'The approved purchase order is missing a valid price for this item.']);
+                    }
+                    $actualUnitPrice = (float) $snapshot['unit_price'];
+                }
 
                 if ($item->item_kind === 'asset') {
                     if ($item->company_asset_id) {
@@ -565,6 +624,7 @@ class PurchaseRequestController extends Controller
                         ? round((float) $item->quantity_received * $actualUnitPrice, 2)
                         : null;
                     $item->save();
+
                     continue;
                 }
 
@@ -611,6 +671,10 @@ class PurchaseRequestController extends Controller
                 $purchaseRequest->notes = trim((string) $validated['notes']) ?: $purchaseRequest->notes;
             }
             $purchaseRequest->save();
+
+            if (Schema::hasTable('purchase_orders')) {
+                app(ProcurementAccountingService::class)->recordReceipt($purchaseRequest, $receiveDate->toDateString(), $receivedByUserId);
+            }
 
             StockMovement::query()
                 ->where('reference_type', 'purchase_receipt')
@@ -747,6 +811,10 @@ class PurchaseRequestController extends Controller
             'requested_by_employee_email' => $purchaseRequest->requestedByEmployee?->email,
             'requested_by_employee_name' => $employeeName !== '' ? $employeeName : null,
             'status' => $purchaseRequest->status,
+            'procurement_review_required' => (bool) $purchaseRequest->procurement_review_required,
+            'procurement_reviewed_by' => $purchaseRequest->procurement_reviewed_by,
+            'procurement_reviewed_at' => optional($purchaseRequest->procurement_reviewed_at)->toISOString(),
+            'procurement_review_current' => $purchaseRequest->procurement_reviewed_at && $purchaseRequest->procurement_review_hash === $purchaseRequest->procurementFingerprint(),
             'approved_by_user_id' => $purchaseRequest->approved_by_user_id,
             'approved_by_user_name' => $purchaseRequest->approvedByUser?->name,
             'approved_at' => optional($purchaseRequest->approved_at)->toISOString(),
@@ -758,6 +826,7 @@ class PurchaseRequestController extends Controller
             'payment_account_name' => $purchaseRequest->paymentAccount?->name,
             'payment_account_currency' => $purchaseRequest->paymentAccount?->currency,
             'payment_account_transaction_id' => $purchaseRequest->payment_account_transaction_id,
+            'accounting_order_status' => Schema::hasTable('purchase_orders') ? DB::table('purchase_orders')->where('purchase_request_id', $purchaseRequest->id)->value('status') : null,
             'payment_amount' => $purchaseRequest->payment_amount !== null ? (float) $purchaseRequest->payment_amount : null,
             'payment_currency_code' => $purchaseRequest->payment_currency_code,
             'payment_exchange_rate_snapshot' => $purchaseRequest->payment_exchange_rate_snapshot !== null ? (float) $purchaseRequest->payment_exchange_rate_snapshot : null,
@@ -863,6 +932,7 @@ class PurchaseRequestController extends Controller
     private function normalizeItemKind(array $row, ?string $requestType): string
     {
         $kind = strtolower(trim((string) ($row['item_kind'] ?? $requestType ?? 'material')));
+
         return $kind === 'asset' ? 'asset' : 'material';
     }
 
@@ -874,6 +944,7 @@ class PurchaseRequestController extends Controller
         }
 
         $normalized = strtolower($type);
+
         return in_array($normalized, ['vehicle', 'machine', 'tool'], true) ? $normalized : null;
     }
 
@@ -898,11 +969,11 @@ class PurchaseRequestController extends Controller
         }
 
         $counter = (int) CompanyAsset::withTrashed()
-            ->where('asset_code', 'like', $base . '-%')
+            ->where('asset_code', 'like', $base.'-%')
             ->count() + 1;
 
         do {
-            $code = $base . '-' . str_pad((string) $counter, 4, '0', STR_PAD_LEFT);
+            $code = $base.'-'.str_pad((string) $counter, 4, '0', STR_PAD_LEFT);
             $counter += 1;
         } while (CompanyAsset::withTrashed()->where('asset_code', $code)->exists());
 
@@ -911,16 +982,16 @@ class PurchaseRequestController extends Controller
 
     private function nextRequestNo(): string
     {
-        return 'PR-' . str_pad((string) ((int) PurchaseRequest::withTrashed()->max('id') + 1), 6, '0', STR_PAD_LEFT);
+        return 'PR-'.str_pad((string) ((int) PurchaseRequest::withTrashed()->max('id') + 1), 6, '0', STR_PAD_LEFT);
     }
 
     private function nextPurchaseReceiptNo(): string
     {
-        return 'PIR-' . str_pad((string) ((int) PurchaseRequest::withTrashed()->whereNotNull('purchase_receipt_no')->count() + 1), 6, '0', STR_PAD_LEFT);
+        return 'PIR-'.str_pad((string) ((int) PurchaseRequest::withTrashed()->whereNotNull('purchase_receipt_no')->count() + 1), 6, '0', STR_PAD_LEFT);
     }
 
     private function nextPaymentSlipNo(): string
     {
-        return 'PPS-' . str_pad((string) ((int) PurchaseRequest::withTrashed()->whereNotNull('payment_slip_no')->count() + 1), 6, '0', STR_PAD_LEFT);
+        return 'PPS-'.str_pad((string) ((int) PurchaseRequest::withTrashed()->whereNotNull('payment_slip_no')->count() + 1), 6, '0', STR_PAD_LEFT);
     }
 }

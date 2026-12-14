@@ -28,7 +28,7 @@ class CustomerController extends Controller
 
         $offline = $request->boolean('offline');
         $since = $validated['since'] ?? null;
-        $includeDeleted = $offline || !is_null($since);
+        $includeDeleted = $offline || ! is_null($since);
 
         $query = Customer::query()
             ->select([
@@ -93,7 +93,7 @@ class CustomerController extends Controller
             });
         }
 
-        if (!empty($validated['since'])) {
+        if (! empty($validated['since'])) {
             $query->where(function ($builder) use ($since) {
                 $builder
                     ->where('updated_at', '>', $since)
@@ -142,6 +142,13 @@ class CustomerController extends Controller
 
         $matches = collect();
 
+        if ($incomingUuid !== '') {
+            $matchByUuid = Customer::withTrashed()->where('uuid', $incomingUuid)->first();
+            if ($matchByUuid) {
+                $matches->push($matchByUuid);
+            }
+        }
+
         if ($email !== '') {
             $matchByEmail = Customer::withTrashed()->where('email', $email)->first();
             if ($matchByEmail) {
@@ -160,8 +167,15 @@ class CustomerController extends Controller
         $created = false;
         $restored = false;
 
-        if (!$customer) {
-            $customer = new Customer();
+        if ($customer && ! $customer->trashed() && $incomingUuid !== '' && $customer->uuid === $incomingUuid) {
+            return response()->json([
+                'data' => $this->customerPayload($customer->fresh(['documents'])),
+                'restored' => false,
+            ]);
+        }
+
+        if (! $customer) {
+            $customer = new Customer;
             $customer->uuid = $incomingUuid !== '' ? $incomingUuid : (string) Str::uuid();
             $created = true;
         } elseif ($customer->trashed()) {
@@ -213,7 +227,7 @@ class CustomerController extends Controller
     public function destroy(string $uuid): JsonResponse
     {
         $customer = Customer::withTrashed()->where('uuid', $uuid)->first();
-        if ($customer && !$customer->trashed()) {
+        if ($customer && ! $customer->trashed()) {
             DB::transaction(function () use ($customer): void {
                 $documents = Document::query()
                     ->where('module', 'customer')
@@ -233,6 +247,7 @@ class CustomerController extends Controller
                 $customer->delete();
             });
         }
+
         return response()->json([
             'message' => 'Deleted',
         ]);
@@ -241,7 +256,7 @@ class CustomerController extends Controller
     public function forceDestroy(string $uuid): JsonResponse
     {
         $customer = Customer::withTrashed()->where('uuid', $uuid)->firstOrFail();
-        if (!$customer->trashed()) {
+        if (! $customer->trashed()) {
             return response()->json([
                 'message' => 'Customer must be soft-deleted before permanent delete.',
             ], 409);
@@ -371,12 +386,12 @@ class CustomerController extends Controller
 
     private function storeAttachment(Customer $customer, Request $request): void
     {
-        if (!$request->hasFile('attachment')) {
+        if (! $request->hasFile('attachment')) {
             return;
         }
 
         $file = $request->file('attachment');
-        if (!$file || !$file->isValid()) {
+        if (! $file || ! $file->isValid()) {
             return;
         }
 
@@ -442,6 +457,3 @@ class CustomerController extends Controller
         return 'customer_attachment';
     }
 }
-
-
-

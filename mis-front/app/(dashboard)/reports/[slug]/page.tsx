@@ -12,6 +12,7 @@ const REPORT_SLUGS = [
   "payroll",
   "accounts",
   "projects",
+  "project-contracts",
   "inventory",
   "material-requests",
   "purchase-requests",

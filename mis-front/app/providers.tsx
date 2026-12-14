@@ -12,34 +12,42 @@ import DebugRegister from '@/pwa/debugRegister';
 import ToastHost from "@/components/ui/ToastHost";
 import DashboardAutoTranslator from "@/components/layout/DashboardAutoTranslator";
 import { ensureCacheSchemaCompatibility } from "@/sync/cacheSchema";
-import { seedDefaultData } from "@/lib/seedData";
 import { getStoredAuthToken, isOfflineSessionToken } from "@/lib/api";
+import { ensureSystemResetEpoch } from "@/modules/system-reset/system-reset";
+import { ensureLocalDatabaseOpen } from "@/db/localDB";
 
 function Bootstrap() {
   useEffect(() => {
-    void ensureCacheSchemaCompatibility();
-    void seedDefaultData();
+    const bootstrap = async () => {
+      const canContinue = await ensureSystemResetEpoch();
+      if (!canContinue) return;
 
-    const token = getStoredAuthToken();
-    const userRaw = localStorage.getItem("user");
-    let user = null;
+      await ensureLocalDatabaseOpen();
+      await ensureCacheSchemaCompatibility();
 
-    if (userRaw) {
-      try {
-        user = JSON.parse(userRaw);
-      } catch {
-        user = null;
+      const token = getStoredAuthToken();
+      const userRaw = localStorage.getItem("user");
+      let user = null;
+
+      if (userRaw) {
+        try {
+          user = JSON.parse(userRaw);
+        } catch {
+          user = null;
+        }
       }
-    }
 
-    const allowSession = Boolean(token) && (!navigator.onLine || !isOfflineSessionToken(token));
+      const allowSession = Boolean(token) && (!navigator.onLine || !isOfflineSessionToken(token));
 
-    store.dispatch(
-      hydrateAuth({
-        token: allowSession ? token : null,
-        user: allowSession ? user : null,
-      })
-    );
+      store.dispatch(
+        hydrateAuth({
+          token: allowSession ? token : null,
+          user: allowSession ? user : null,
+        })
+      );
+    };
+
+    void bootstrap();
   }, []);
 
   return null;

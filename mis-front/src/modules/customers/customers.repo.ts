@@ -506,7 +506,7 @@ function getApiErrorMessage(error: unknown): string {
   return "Validation failed on server.";
 }
 
-const isValidationError = (status?: number) => status === 409 || status === 422;
+const isValidationError = (status?: number) => status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429;
 
 async function removeLatestQueueItem(uuid: string, action: "create" | "update"): Promise<void> {
   const items = await db.sync_queue.where("uuid").equals(uuid).toArray();

@@ -22,7 +22,7 @@ class StoreApartmentRequest extends FormRequest
         $townshipUuid = trim((string) $this->input('township_uuid', ''));
         $townshipId = (int) ($this->input('township_id') ?? 0);
 
-        if ($projectUuid !== '' && ($projectId <= 0 || !Project::query()->where('id', $projectId)->exists())) {
+        if ($projectUuid !== '' && ($projectId <= 0 || ! Project::query()->where('id', $projectId)->exists())) {
             $resolvedProjectId = Project::query()->where('uuid', $projectUuid)->value('id');
             if ($resolvedProjectId) {
                 $this->merge([
@@ -31,7 +31,7 @@ class StoreApartmentRequest extends FormRequest
             }
         }
 
-        if ($townshipUuid !== '' && ($townshipId <= 0 || !Township::withTrashed()->where('id', $townshipId)->exists())) {
+        if ($townshipUuid !== '' && ($townshipId <= 0 || ! Township::withTrashed()->where('id', $townshipId)->exists())) {
             $resolvedTownship = Township::withTrashed()->where('uuid', $townshipUuid)->first();
             if ($resolvedTownship) {
                 $this->merge([
@@ -59,9 +59,10 @@ class StoreApartmentRequest extends FormRequest
         if ($isUpdate) {
             $existing = Apartment::withTrashed()->where('uuid', $routeUuid)->first();
         }
-        if ($isUpdate && !$existing && $apartmentCode !== '') {
+        if ($isUpdate && ! $existing && $apartmentCode !== '') {
             $existing = Apartment::withTrashed()->where('apartment_code', $apartmentCode)->first();
         }
+
         return [
             'uuid' => ['nullable', 'uuid'],
             'project_uuid' => ['nullable', 'uuid'],
@@ -82,6 +83,9 @@ class StoreApartmentRequest extends FormRequest
             'total_price' => ['nullable', 'numeric', 'min:0'],
             'usage_type' => ['required', Rule::in(['residential', 'commercial'])],
             'block_number' => ['required', 'string', 'max:50'],
+            'building_number' => ['nullable', 'string', 'max:40'],
+            'block_name' => ['nullable', 'string', 'max:80'],
+            'phase' => ['nullable', 'string', 'max:80'],
             'unit_number' => ['required', 'string', 'max:50'],
             'floor_number' => ['nullable', 'string', 'max:50'],
             'bedrooms' => ['nullable', 'integer', 'min:0'],

@@ -14,6 +14,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Notifications\DatabaseNotification;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 
 class DashboardSummaryService
 {
@@ -33,6 +34,9 @@ class DashboardSummaryService
         $totalRevenue = $this->salesRevenueSum();
         $currentMonthRevenue = $this->salesRevenueSum($currentMonthStart, $nextMonthStart);
         $previousMonthRevenue = $this->salesRevenueSum($previousMonthStart, $currentMonthStart);
+        $totalExpenses = $this->accountOutflowSum();
+        $currentMonthExpenses = $this->accountOutflowSum($currentMonthStart, $nextMonthStart);
+        $previousMonthExpenses = $this->accountOutflowSum($previousMonthStart, $currentMonthStart);
 
         [$overdueInstallments, $overdueAmount] = $this->overdueInstallmentSummary($today);
         [$municipalityPending, $municipalityPendingCount] = $this->municipalityPendingSummary();
@@ -60,8 +64,16 @@ class DashboardSummaryService
                 'soldApartments' => $apartmentStats['sold'],
                 'totalCustomers' => $totalCustomers,
                 'totalRevenue' => $totalRevenue,
+                'totalExpenses' => $totalExpenses,
+                'netCashflow' => round($totalRevenue - $totalExpenses, 2),
                 'currentMonthRevenue' => $currentMonthRevenue,
+                'currentMonthExpenses' => $currentMonthExpenses,
+                'currentMonthNetCashflow' => round($currentMonthRevenue - $currentMonthExpenses, 2),
                 'previousMonthRevenue' => $previousMonthRevenue,
+                'previousMonthExpenses' => $previousMonthExpenses,
+                'previousMonthNetCashflow' => round($previousMonthRevenue - $previousMonthExpenses, 2),
+                'openReceivables' => 0,
+                'openPayables' => 0,
                 'pendingApprovals' => $pendingApprovalCount,
                 'overdueInstallments' => $overdueInstallments,
                 'overdueAmount' => $overdueAmount,
@@ -126,6 +138,30 @@ class DashboardSummaryService
         }
 
         return round((float) $query->sum(DB::raw($this->revenueExpression())), 2);
+    }
+
+    private function accountOutflowSum(
+        ?CarbonImmutable $start = null,
+        ?CarbonImmutable $endExclusive = null
+    ): float {
+        if (! Schema::hasTable('account_transactions')) {
+            return 0.0;
+        }
+
+        $query = DB::table('account_transactions')
+            ->whereRaw("LOWER(COALESCE(direction, '')) = 'out'")
+            ->whereRaw("LOWER(COALESCE(status, 'posted')) = 'posted'");
+
+        if ($start) {
+            $query->where('transaction_date', '>=', $start->toDateTimeString());
+        }
+        if ($endExclusive) {
+            $query->where('transaction_date', '<', $endExclusive->toDateTimeString());
+        }
+
+        $amountExpression = "COALESCE(amount_usd, CASE WHEN UPPER(COALESCE(currency_code, 'USD')) = 'USD' THEN amount ELSE 0 END)";
+
+        return round((float) $query->sum(DB::raw($amountExpression)), 2);
     }
 
     private function overdueInstallmentSummary(CarbonImmutable $today): array
@@ -399,6 +435,7 @@ class DashboardSummaryService
             })
             ->groupBy(function (DatabaseNotification $notification): string {
                 $data = is_array($notification->data) ? $notification->data : [];
+
                 return trim((string) ($data['sale_uuid'] ?? ''));
             })
             ->map(fn (Collection $group) => $group->sortByDesc('created_at')->first());
@@ -451,7 +488,7 @@ class DashboardSummaryService
             [
                 'id' => 'active-rentals',
                 'name' => 'Active Rentals',
-                'location' => ($rentalStatusCounts['active'] ?? 0) . ' active contracts',
+                'location' => ($rentalStatusCounts['active'] ?? 0).' active contracts',
                 'progress' => $this->percentage((int) ($rentalStatusCounts['active'] ?? 0), $total),
                 'status' => 'Tracking occupied units',
                 'href' => '/rentals',
@@ -459,7 +496,7 @@ class DashboardSummaryService
             [
                 'id' => 'advance-pending',
                 'name' => 'Advance Pending',
-                'location' => ($rentalStatusCounts['advancePending'] ?? 0) . ' contracts waiting for full advance',
+                'location' => ($rentalStatusCounts['advancePending'] ?? 0).' contracts waiting for full advance',
                 'progress' => $this->percentage((int) ($rentalStatusCounts['advancePending'] ?? 0), $total),
                 'status' => 'Needs collection follow-up',
                 'href' => '/rentals',
@@ -467,7 +504,7 @@ class DashboardSummaryService
             [
                 'id' => 'completed-rentals',
                 'name' => 'Completed Rentals',
-                'location' => ($rentalStatusCounts['completed'] ?? 0) . ' closed successfully',
+                'location' => ($rentalStatusCounts['completed'] ?? 0).' closed successfully',
                 'progress' => $this->percentage((int) ($rentalStatusCounts['completed'] ?? 0), $total),
                 'status' => 'Closed rental agreements',
                 'href' => '/rentals',
@@ -505,8 +542,8 @@ class DashboardSummaryService
         $fallback = [];
         foreach (array_slice($recentSales, 0, 3) as $sale) {
             $fallback[] = [
-                'id' => 'sale-' . ($sale['id'] ?? uniqid('', true)),
-                'text' => 'Sale recorded for ' . ($sale['apartment'] ?? 'Apartment'),
+                'id' => 'sale-'.($sale['id'] ?? uniqid('', true)),
+                'text' => 'Sale recorded for '.($sale['apartment'] ?? 'Apartment'),
                 'time' => $sale['date'] ?? '-',
                 'user' => $sale['customer'] ?? 'Customer',
                 'type' => 'sale',
@@ -562,7 +599,7 @@ class DashboardSummaryService
             ],
             [
                 'label' => 'Overdue Rate',
-                'value' => $this->percentage($overdueInstallments, $installmentCount) . '%',
+                'value' => $this->percentage($overdueInstallments, $installmentCount).'%',
                 'color' => 'text-amber-600 dark:text-amber-400',
                 'bar' => 'bg-amber-500',
                 'width' => $this->percentWidth($overdueInstallments, $installmentCount),
@@ -579,11 +616,11 @@ class DashboardSummaryService
 
     private function revenueExpression(): string
     {
-        return "CASE
+        return 'CASE
             WHEN COALESCE(actual_net_revenue, 0) > 0 THEN COALESCE(actual_net_revenue, 0)
             WHEN COALESCE(net_price, 0) > 0 THEN COALESCE(net_price, 0)
             ELSE GREATEST(COALESCE(total_price, 0) - COALESCE(discount, 0), 0)
-        END";
+        END';
     }
 
     private function saleRevenue(ApartmentSale $sale): float
@@ -603,12 +640,12 @@ class DashboardSummaryService
 
     private function formatCurrencyFull(float $amount): string
     {
-        return '$' . number_format($amount, 2);
+        return '$'.number_format($amount, 2);
     }
 
     private function relativeTime(?string $value): string
     {
-        if (!$value) {
+        if (! $value) {
             return '-';
         }
 
@@ -623,13 +660,13 @@ class DashboardSummaryService
             return 'just now';
         }
         if ($diffSeconds < 3600) {
-            return floor($diffSeconds / 60) . ' min ago';
+            return floor($diffSeconds / 60).' min ago';
         }
         if ($diffSeconds < 86400) {
-            return floor($diffSeconds / 3600) . ' hr ago';
+            return floor($diffSeconds / 3600).' hr ago';
         }
 
-        return floor($diffSeconds / 86400) . ' day ago';
+        return floor($diffSeconds / 86400).' day ago';
     }
 
     private function activityTypeFromNotification(string $category): string
@@ -662,6 +699,6 @@ class DashboardSummaryService
 
     private function percentWidth(int $part, int $total): string
     {
-        return $this->percentage($part, $total) . '%';
+        return $this->percentage($part, $total).'%';
     }
 }

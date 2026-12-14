@@ -210,11 +210,13 @@ export default function ModuleReportPrintView({ bundle }: Props) {
   const title = translatePrintText(bundle.title, isDari);
   const scopeLabel = translateScopeLabel(bundle.scopeLabel, isDari);
 
+
   return (
     <LetterheadPrintShell
       title={title}
       subtitle={`${scopeLabel} | ${t("generated", "Generated")} ${formatDateTimeLabel(bundle.generatedAt)}`}
-      contentClassName="min-h-[297mm] px-[14mm] pb-[20mm] pt-[38mm]"
+      pinFooterToPage
+      contentClassName="px-[14mm] pb-[8mm] pt-[10mm]"
     >
       <div className="space-y-6 text-black">
         <div className="mt-10 grid gap-4 md:grid-cols-2">

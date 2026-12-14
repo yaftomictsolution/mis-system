@@ -12,6 +12,7 @@ use App\Models\Township;
 use App\Models\Vendor;
 use Carbon\CarbonImmutable;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 
@@ -20,8 +21,7 @@ class ProjectContractService
     public function __construct(
         private readonly AccountLedgerService $accountLedger,
         private readonly ExchangeRateService $exchangeRateService,
-    ) {
-    }
+    ) {}
 
     public function upsertContract(string $uuid, array $payload): ProjectContract
     {
@@ -29,7 +29,7 @@ class ProjectContractService
             $contract = ProjectContract::withTrashed()->where('uuid', $uuid)->first();
 
             if (! $contract) {
-                $contract = new ProjectContract();
+                $contract = new ProjectContract;
                 $contract->uuid = $uuid;
             } elseif ($contract->trashed()) {
                 $contract->restore();
@@ -159,6 +159,9 @@ class ProjectContractService
             }
 
             $contract = $this->resolveContractForPayment($payload);
+            if (Schema::hasTable('accounting_operations')) {
+                throw ValidationException::withMessages(['payment' => 'Use Accounting Requests & Approvals for contractor advances, progress bills and payments. Supporting evidence and a different reviewer are required.']);
+            }
             if (! $contract) {
                 throw ValidationException::withMessages(['contract_uuid' => 'Project contract is required.']);
             }
@@ -189,7 +192,7 @@ class ProjectContractService
             }
 
             $currency = $this->normalizeCurrency((string) ($payload['currency_code'] ?? $contract->currency_code ?? 'USD'));
-            $payment = new ProjectContractPayment();
+            $payment = new ProjectContractPayment;
             $payment->uuid = $paymentUuid;
             $payment->payment_number = $this->uniquePaymentNumber(trim((string) ($payload['payment_number'] ?? '')), null);
             $payment->project_contract_id = $contract->id;
@@ -507,6 +510,7 @@ class ProjectContractService
         }
 
         $uuid = trim((string) ($payload['project_uuid'] ?? ''));
+
         return $uuid !== '' ? Project::withTrashed()->where('uuid', $uuid)->first() : null;
     }
 
@@ -521,6 +525,7 @@ class ProjectContractService
         }
 
         $uuid = trim((string) ($payload['township_uuid'] ?? ''));
+
         return $uuid !== '' ? Township::withTrashed()->where('uuid', $uuid)->first() : null;
     }
 
@@ -535,6 +540,7 @@ class ProjectContractService
         }
 
         $uuid = trim((string) ($payload['apartment_uuid'] ?? ''));
+
         return $uuid !== '' ? Apartment::withTrashed()->where('uuid', $uuid)->first() : null;
     }
 
@@ -549,6 +555,7 @@ class ProjectContractService
         }
 
         $uuid = trim((string) ($payload['contractor_uuid'] ?? ''));
+
         return $uuid !== '' ? Vendor::withTrashed()->where('uuid', $uuid)->first() : null;
     }
 
@@ -563,6 +570,7 @@ class ProjectContractService
         }
 
         $uuid = trim((string) ($payload['parent_contract_uuid'] ?? ''));
+
         return $uuid !== '' ? ProjectContract::withTrashed()->where('uuid', $uuid)->first() : null;
     }
 
@@ -577,6 +585,7 @@ class ProjectContractService
         }
 
         $uuid = trim((string) ($payload['contract_uuid'] ?? ''));
+
         return $uuid !== '' ? ProjectContract::withTrashed()->with(['project', 'contractor'])->where('uuid', $uuid)->first() : null;
     }
 
@@ -591,6 +600,7 @@ class ProjectContractService
         }
 
         $uuid = trim((string) ($payload['account_uuid'] ?? ''));
+
         return $uuid !== '' ? Account::query()->where('uuid', $uuid)->first() : null;
     }
 
@@ -640,24 +650,28 @@ class ProjectContractService
     private function normalizeScopeType(mixed $value): string
     {
         $scope = strtolower(trim((string) $value));
+
         return in_array($scope, ['township', 'apartment', 'service'], true) ? $scope : 'project';
     }
 
     private function normalizeContractStatus(mixed $value): string
     {
         $status = strtolower(trim((string) $value));
+
         return in_array($status, ['active', 'paused', 'completed', 'terminated'], true) ? $status : 'draft';
     }
 
     private function money(mixed $value): float
     {
         $amount = (float) $value;
+
         return round(max(0, $amount), 2);
     }
 
     private function percent(mixed $value): float
     {
         $percent = (float) $value;
+
         return round(min(100, max(0, $percent)), 2);
     }
 
@@ -682,6 +696,7 @@ class ProjectContractService
     private function stringOrNull(mixed $value, int $max = 5000): ?string
     {
         $trimmed = trim((string) ($value ?? ''));
+
         return $trimmed !== '' ? mb_substr($trimmed, 0, $max) : null;
     }
 

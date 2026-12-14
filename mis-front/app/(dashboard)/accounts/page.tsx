@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSelector } from "react-redux";
 import RequirePermission from "@/components/auth/RequirePermission";
 import { Badge } from "@/components/ui/Badge";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -12,6 +13,8 @@ import type { AccountRow, AccountTransactionRow } from "@/db/localDB";
 import { subscribeAppEvent } from "@/lib/appEvents";
 import { formatMoney, normalizeCurrency } from "@/lib/currency";
 import { notifyError, notifySuccess } from "@/lib/notify";
+import { hasAnyRole } from "@/lib/permissions";
+import type { RootState } from "@/store/store";
 import {
   accountCreate,
   accountDelete,
@@ -159,6 +162,11 @@ function badgeColorForAccountType(code: string): "blue" | "purple" | "emerald" |
 
 export default function AccountsPage() {
   const { tr } = useLanguage();
+  const user = useSelector((state: RootState) => state.auth.user);
+  const isAdmin = hasAnyRole(user?.roles ?? [], "Admin");
+  const canCreate = isAdmin || Boolean(user?.permissions?.includes("accounts.create"));
+  const canUpdate = isAdmin || Boolean(user?.permissions?.includes("accounts.update"));
+  const canManageAccountTypes = canCreate || canUpdate;
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [rows, setRows] = useState<AccountRow[]>([]);
@@ -501,24 +509,28 @@ export default function AccountsPage() {
   }, [pendingDeleteAccountType, refresh]);
 
   return (
-    <RequirePermission permission="accounts.view">
+    <RequirePermission permission={["accounts.view", "accounts.create", "accounts.update"]}>
       <div className="mx-auto max-w-[1600px] p-6 lg:p-8">
         <PageHeader title="Accounts" subtitle="Manage accounts and ledger visibility using your configured account types">
           <div className="flex flex-wrap items-center gap-3">
-            <button
-              type="button"
-              onClick={openCreate}
-              className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700"
-            >
-              Create Account
-            </button>
-            <button
-              type="button"
-              onClick={openCreateAccountType}
-              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-[#2a2a3e] dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
-            >
-              Account Types
-            </button>
+            {canCreate ? (
+              <button
+                type="button"
+                onClick={openCreate}
+                className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-blue-700"
+              >
+                Create Account
+              </button>
+            ) : null}
+            {canManageAccountTypes ? (
+              <button
+                type="button"
+                onClick={openCreateAccountType}
+                className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-100 dark:border-[#2a2a3e] dark:text-slate-200 dark:hover:bg-[#1a1a2e]"
+              >
+                Account Types
+              </button>
+            ) : null}
           </div>
         </PageHeader>
 
@@ -550,8 +562,8 @@ export default function AccountsPage() {
             columns={accountColumns}
             data={rows}
             loading={loading}
-            onEdit={openEdit}
-            onDelete={setPendingDelete}
+            onEdit={canUpdate ? openEdit : undefined}
+            onDelete={canUpdate ? setPendingDelete : undefined}
             canDelete={(row) => row.can_delete !== false}
             searchKeys={["name", "account_type", "currency", "status", "bank_name", "account_number"]}
             pageSize={TABLE_PAGE_SIZE}
@@ -759,8 +771,8 @@ export default function AccountsPage() {
               columns={accountTypeColumns}
               data={accountTypeRows}
               loading={loading}
-              onEdit={openEditAccountType}
-              onDelete={setPendingDeleteAccountType}
+              onEdit={canUpdate ? openEditAccountType : undefined}
+              onDelete={canUpdate ? setPendingDeleteAccountType : undefined}
               canDelete={(row) => row.can_delete !== false}
               searchKeys={["label", "code"]}
               pageSize={ACCOUNT_TYPE_PAGE_SIZE}

@@ -32,7 +32,7 @@ import {
 } from "@/modules/rentals/rentals.repo";
 import { subscribeAppEvent } from "@/lib/appEvents";
 import { notifyError } from "@/lib/notify";
-import { hasAnyRole } from "@/lib/permissions";
+import { hasAnyPermission, hasAnyRole } from "@/lib/permissions";
 import { useSelector } from "react-redux";
 import type { RootState } from "@/store/store";
 import { useLanguage } from "../../context/LanguageContext";
@@ -49,6 +49,7 @@ type RentalFormState = {
   contract_start: string;
   contract_end: string;
   monthly_rent: string;
+  tax_withholding_applicable: boolean;
   advance_months: string;
   notes: string;
 };
@@ -122,6 +123,7 @@ const emptyRentalForm = (): RentalFormState => ({
   contract_start: today(),
   contract_end: "",
   monthly_rent: "",
+  tax_withholding_applicable: true,
   advance_months: "3",
   notes: "",
 });
@@ -179,7 +181,7 @@ function buildAdvancePaidDateByRentalUuid(
 }
 
 export default function RentalsPage() {
-  const { tr } = useLanguage();
+  const { tr, t } = useLanguage();
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
@@ -187,14 +189,12 @@ export default function RentalsPage() {
   const permissions = authUser?.permissions ?? [];
   const roles = authUser?.roles ?? [];
   const isAdmin = hasAnyRole(roles, "Admin");
-  const canCreateRental = hasAnyRole(roles, ["Admin", "Apartment Manager"]);
-  const canApproveRental = isAdmin;
-  const canDeleteRejectedRental = hasAnyRole(roles, ["Admin", "Apartment Manager", "Project Manager"]);
-  const canGenerateBills =
-    canCreateRental ||
-    permissions.includes("installments.pay") ||
-    permissions.includes("accounts.view") ||
-    hasAnyRole(roles, ["Accountant", "Finance", "FinanceManager", "Finance Manager"]);
+  const canCreateRental = isAdmin || hasAnyPermission(permissions, "rentals.create");
+  const canUpdateRental = isAdmin || hasAnyPermission(permissions, "rentals.update");
+  const canApproveRental = isAdmin || hasAnyPermission(permissions, "rentals.approve");
+  const canCloseRental = isAdmin || hasAnyPermission(permissions, "rentals.close");
+  const canGenerateBills = isAdmin || hasAnyPermission(permissions, "rental_payments.process");
+  const canDeleteRejectedRental = canUpdateRental;
   const [rows, setRows] = useState<ApartmentRentalRow[]>([]);
   const [latestBillByRentalUuid, setLatestBillByRentalUuid] = useState<Map<string, RentalPaymentRow>>(
     () => new Map()
@@ -368,12 +368,20 @@ export default function RentalsPage() {
   );
 
   const openCreate = useCallback(() => {
+    if (!canCreateRental) {
+      notifyError(tr("You do not have permission to create rental contracts."));
+      return;
+    }
     setEditing(null);
     setForm(emptyRentalForm());
     setShowForm(true);
-  }, []);
+  }, [canCreateRental, tr]);
 
   const openEdit = useCallback((row: ApartmentRentalRow) => {
+    if (!canUpdateRental) {
+      notifyError(tr("You do not have permission to update rental contracts."));
+      return;
+    }
     if (isPendingApprovalRentalStatus(row.status)) {
       notifyError(tr("Record is locked awaiting admin approval."));
       return;
@@ -389,11 +397,12 @@ export default function RentalsPage() {
       contract_start: toDateInput(row.contract_start),
       contract_end: toDateInput(row.contract_end),
       monthly_rent: String(row.monthly_rent ?? 0),
+      tax_withholding_applicable: row.tax_withholding_applicable !== false,
       advance_months: String(row.advance_months ?? 3),
       notes: "",
     });
     setShowForm(true);
-  }, [tr]);
+  }, [canUpdateRental, tr]);
 
   const closeFormModal = useCallback(() => {
     setShowForm(false);
@@ -403,8 +412,15 @@ export default function RentalsPage() {
 
   const handleSave = useCallback(async () => {
     if (saving) return;
-    if (!canCreateRental) {
-      notifyError(tr("Only Admin and Apartment Manager can create rental contracts."));
+    const canSave = editing ? canUpdateRental : canCreateRental;
+    if (!canSave) {
+      notifyError(
+        tr(
+          editing
+            ? "You do not have permission to update rental contracts."
+            : "You do not have permission to create rental contracts."
+        )
+      );
       return;
     }
 
@@ -441,6 +457,7 @@ export default function RentalsPage() {
           contract_start: form.contract_start,
           contract_end: form.contract_end || undefined,
           monthly_rent: monthlyRent,
+          tax_withholding_applicable: form.tax_withholding_applicable,
           advance_months: Math.trunc(advanceMonths),
         };
         await rentalUpdate(editing.uuid, payload);
@@ -451,6 +468,7 @@ export default function RentalsPage() {
           contract_start: form.contract_start,
           contract_end: form.contract_end,
           monthly_rent: monthlyRent,
+          tax_withholding_applicable: form.tax_withholding_applicable,
           advance_months: Math.trunc(advanceMonths),
           notes: form.notes.trim() || undefined,
         };
@@ -462,7 +480,7 @@ export default function RentalsPage() {
     finally {
       setSaving(false);
     }
-  }, [canCreateRental, closeFormModal, editing, form, loadLookups, refresh, saving, tr]);
+  }, [canCreateRental, canUpdateRental, closeFormModal, editing, form, loadLookups, refresh, saving, tr]);
 
   const confirmDelete = useCallback(async () => {
     if (!pendingDelete?.uuid) return;
@@ -660,13 +678,17 @@ export default function RentalsPage() {
         render: (item) => {
           const waitingApproval = isPendingApprovalRentalStatus(item.status);
           const canHandover =
+            canApproveRental &&
             item.advance_remaining_amount <= 0 &&
             item.key_handover_status !== "handed_over" &&
             !["completed", "terminated", "defaulted", "cancelled", "rejected"].includes(item.status) &&
             !waitingApproval;
           const canBill = canGenerateBills && !["completed", "terminated", "defaulted", "cancelled", "rejected"].includes(item.status);
           const canBillFinal = canBill && !waitingApproval;
-          const canClose = !["completed", "terminated", "defaulted", "cancelled", "rejected"].includes(item.status) && !waitingApproval;
+          const canClose =
+            canCloseRental &&
+            !["completed", "terminated", "defaulted", "cancelled", "rejected"].includes(item.status) &&
+            !waitingApproval;
           return (
             <div className="flex flex-wrap gap-2">
               {canApproveRental && waitingApproval && (
@@ -722,6 +744,7 @@ export default function RentalsPage() {
       advancePaidDateByRentalUuid,
       apartmentLabelById,
       canApproveRental,
+      canCloseRental,
       canGenerateBills,
       customerLabelById,
       latestBillByRentalUuid,
@@ -795,7 +818,7 @@ export default function RentalsPage() {
   );
 
   return (
-    <RequirePermission permission="rentals.view">
+    <RequirePermission permission={["rentals.view", "rentals.create", "rentals.update", "rentals.approve", "rentals.close", "rental_payments.process"]}>
       <div className="mx-auto max-w-[1600px] p-6 lg:p-8">
         <PageHeader title="Apartment Rentals" subtitle="Manage rental contracts with customizable advance months">
           {canCreateRental && (
@@ -848,7 +871,7 @@ export default function RentalsPage() {
             renderExpandedRow={renderExpandedRow}
             searchKeys={["rental_id", "status", "apartment_code", "tenant_name", "tenant_phone"]}
             pageSize={TABLE_PAGE_SIZE}
-            onEdit={openEdit}
+            onEdit={canUpdateRental ? openEdit : undefined}
             onDelete={setPendingDelete}
             canDelete={(item) => canDeleteRejectedRental && String(item.status ?? "").trim().toLowerCase() === "rejected"}
           />
@@ -906,6 +929,15 @@ export default function RentalsPage() {
               onChange={(value) => setForm((prev) => ({ ...prev, monthly_rent: String(value) }))}
               required
             />
+            <label className="flex items-start gap-3 rounded-xl border border-slate-200 p-3 text-sm dark:border-slate-700">
+              <input
+                type="checkbox"
+                checked={form.tax_withholding_applicable}
+                onChange={(event) => setForm((prev) => ({ ...prev, tax_withholding_applicable: event.target.checked }))}
+                className="mt-1"
+              />
+              <span>{t("accounting.rentalTaxApplies", "Rental withholding tax applies")}</span>
+            </label>
             <FormField
               label="Advance Months"
               type="number"
@@ -914,6 +946,7 @@ export default function RentalsPage() {
               required
             />
           </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400">{t("accounting.rentalTaxAppliesHelp", "The tenant pays the withheld amount directly to the government and provides a receipt. The company records the gross rent and the tenant-paid tax credit.")}</p>
           {!editing && (
             <p className="text-xs text-slate-500 dark:text-slate-400">
               {tr("Payment is not collected here. After admin approval, finance will be notified to process the advance payment from the rental payments page.")}

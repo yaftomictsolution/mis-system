@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useDispatch, useSelector } from "react-redux";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 import {
   AlertTriangle,
   Bell,
@@ -24,7 +24,8 @@ import { logout } from "@/store/auth/authSlice";
 import type { AppDispatch, RootState } from "@/store/store";
 import { notifyInfo } from "@/lib/notify";
 import { hasAnyRole } from "@/lib/permissions";
-import { toggleSidebar } from "@/store/uiSlice";
+import { setSidebarOpen, toggleSidebar } from "@/store/uiSlice";
+import { NAV_ITEMS } from "@/config/nav";
 import { useTheme } from "../../../app/context/ThemeContext";
 import { useLanguage } from "../../../app/context/LanguageContext";
 import CacheStatus from "./CacheStatus";
@@ -192,11 +193,14 @@ function resolveNotificationTarget(actionUrl?: string): { appPath?: string; exte
 
 export default function TopNav() {
   const router = useRouter();
+  const pathname = usePathname();
   const dispatch = useDispatch<AppDispatch>();
   const user = useSelector((state: RootState) => state.auth.user);
+  const sidebarOpen = useSelector((state: RootState) => state.ui.sidebarOpen);
   const { theme, toggleTheme } = useTheme();
   const { language, setLanguage, t, tr } = useLanguage();
   const { online } = useSyncWidget();
+  const currentModule = NAV_ITEMS.flatMap(group => group.items).filter(item => item.path === "/" ? pathname === "/" : pathname === item.path || pathname.startsWith(item.path + "/")).sort((a, b) => b.path.length - a.path.length)[0];
 
   const [isNotificationsOpen, setIsNotificationsOpen] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
@@ -207,10 +211,13 @@ export default function TopNav() {
   const notificationMenuRef = useRef<HTMLDivElement>(null);
   const profileMenuRef = useRef<HTMLDivElement>(null);
 
-  const canApproveSales = Boolean(user?.permissions?.includes("sales.approve"));
+  const canApproveSales = Boolean(
+    user && (user.permissions?.includes("sales.approve") || hasAnyRole(user.roles ?? [], "Admin"))
+  );
   const canProcessFinance = Boolean(
     user &&
       (
+        user.permissions?.includes("rental_payments.process") ||
         user.permissions?.includes("installments.pay") ||
         user.permissions?.includes("accounts.view") ||
         hasAnyRole(user.roles ?? [], ["Admin", "Accountant", "Finance", "FinanceManager", "Finance Manager"])
@@ -487,24 +494,24 @@ export default function TopNav() {
 
   return (
     <div className="sticky top-0 z-30">
-      <header className="topnav-shell h-16 flex items-center justify-between px-4 lg:px-8 border-b border-slate-200 dark:border-[#2a2a3e] bg-white/80 dark:bg-[#12121a]/50 transition-colors duration-300">
-      <div className="flex items-center gap-4">
+      <header className="topnav-shell flex items-center justify-between px-4 lg:px-8 transition-colors duration-300">
+      <div className="flex min-w-0 items-center gap-3">
         <button
           onClick={() => dispatch(toggleSidebar())}
-          className="p-2 hover:bg-slate-100 dark:hover:bg-[#1a1a2e] rounded-lg text-slate-500 dark:text-slate-400 lg:hidden transition-colors"
+          className="p-1.5 hover:bg-slate-100 dark:hover:bg-[#1a1a2e] rounded-lg text-slate-500 dark:text-slate-400 lg:hidden transition-colors"
           type="button"
           aria-label={t("common.navigation.toggleSidebar", "Toggle sidebar")}
+          aria-controls="workspace-navigation"
+          aria-expanded={sidebarOpen}
         >
           <Menu size={24} />
         </button>
-        <div className="flex items-center gap-4">
-          <h2 className="text-lg font-semibold text-slate-900 dark:text-white tracking-tight hidden sm:block">
-            {t("operationsCommandCenter", "Operations Command Center")}
-          </h2>
-          <div className="h-4 w-[1px] bg-slate-200 dark:bg-[#2a2a3e] hidden sm:block" />
+        <div className="flex min-w-0 items-center gap-4">
+          <div className="hidden sm:block"><p className="topnav-workspace">{t("dashboardDesign.workspace")}</p><h2>{currentModule ? tr(currentModule.label) : t("operationsCommandCenter", "Operations Command Center")}</h2></div>
+          <div className="h-6 w-px hidden sm:block" style={{ background: "var(--border-subtle)" }} />
           <div className="flex flex-col items-start gap-1">
             <span
-              className={`flex items-center gap-2 text-xs font-medium px-2 py-1 rounded border ${
+              className={`topnav-online flex items-center gap-2 font-medium px-2 py-1 rounded border ${
                 online
                   ? "text-emerald-600 bg-emerald-100 border-emerald-200 dark:text-emerald-400 dark:bg-emerald-500/10 dark:border-emerald-500/20"
                   : "text-red-600 bg-red-100 border-red-200 dark:text-red-400 dark:bg-red-500/10 dark:border-red-500/20"
@@ -522,39 +529,42 @@ export default function TopNav() {
                   }`}
                 />
               </span>
-              {online ? t("onlineSystem", "ONLINE SYSTEM") : t("offlineSystem", "OFFLINE SYSTEM")}
+              {t(`dashboardDesign.${online ? "online" : "offline"}`)}
             </span>
           </div>
         </div>
       </div>
 
-      <div className="flex items-center gap-6">
+      <div className="flex shrink-0 items-center gap-2 sm:gap-4">
         
         {/* <div className="hidden xl:flex items-center gap-6 mr-4 border-r border-slate-200 dark:border-[#2a2a3e] pr-6">
           {!online ? <OfflineAccessTimer className="hidden lg:flex self-start" />: null}
           {!online ? <UnsyncedPurgeMetric />: null}
         </div> */}
 
-        <div className="hidden md:flex items-center gap-2">
-          <div className="mr-3 hidden md:block">
+        <div className="flex items-center gap-3">
+          <div className="hidden xl:block">
             <CacheStatus />
           </div>
           <button
             onClick={toggleTheme}
-            className="p-1.5 rounded-lg bg-slate-100 dark:bg-[#1a1a2e] border border-slate-200 dark:border-[#2a2a3e] text-slate-500 dark:text-slate-400 hover:text-amber-500 dark:hover:text-amber-400 transition-colors"
+            className="topnav-icon"
             type="button"
             title={tr("Toggle Theme")}
+            aria-label={tr("Toggle Theme")}
+            data-testid="theme-toggle"
           >
             {theme === "dark" ? <Sun size={16} /> : <Moon size={16} />}
           </button>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex items-center gap-2 sm:gap-3">
           <button
             type="button"
             title={t("common.actions.search", "Search")}
             aria-label={t("common.actions.search", "Search")}
-            className="p-2 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white transition-colors hover:bg-slate-100 dark:hover:bg-[#1a1a2e] rounded-lg"
+            onClick={() => { dispatch(setSidebarOpen(true)); requestAnimationFrame(() => document.getElementById("sidebar-search")?.focus()); }}
+            className="topnav-icon topnav-search"
           >
             <Search className="w-4 h-4" />
           </button>
@@ -580,7 +590,7 @@ export default function TopNav() {
             </button>
 
             {isNotificationsOpen ? (
-              <div className="absolute right-0 top-[calc(100%+10px)] w-[min(92vw,360px)] rounded-xl border border-slate-200 dark:border-[#2a2a3e] bg-white dark:bg-[#12121a] shadow-xl dark:shadow-black/40 z-50 overflow-hidden">
+              <div className="topnav-notification-menu w-[min(92vw,360px)] rounded-xl border border-slate-200 dark:border-[#2a2a3e] bg-white dark:bg-[#12121a] shadow-xl dark:shadow-black/40 z-50 overflow-hidden">
                 <div className="flex items-center justify-between px-4 py-3 border-b border-slate-200 dark:border-[#2a2a3e]">
                   <div>
                     <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">{t("notifications", "Notifications")}</p>
@@ -689,20 +699,21 @@ export default function TopNav() {
               onClick={toggleProfileMenu}
               aria-expanded={isProfileOpen}
               aria-haspopup="menu"
-              className="flex items-center gap-3 hover:bg-slate-100 dark:hover:bg-[#1a1a2e] p-1.5 rounded-lg transition-colors"
+              className="flex items-center gap-2 rounded-lg p-1 transition-colors"
+              aria-label={t("myProfile", "My Profile")}
             >
-              <div className="w-7 h-7 rounded-full bg-gradient-to-tr from-blue-500 to-cyan-500 flex items-center justify-center text-[10px] font-bold text-white border border-slate-200 dark:border-[#2a2a3e]">
+              <div className="topnav-avatar">
                 {initials}
               </div>
-              <div className="hidden sm:block text-left">
-                <p className="text-xs font-semibold text-slate-700 dark:text-slate-200 leading-none">{displayName}</p>
+              <div className="hidden max-w-[180px] xl:block text-start">
+                <p className="truncate text-[11px] font-semibold text-slate-700 dark:text-slate-200 leading-none">{displayName}</p>
                 <p className="text-[10px] text-slate-500 mt-1 leading-none uppercase tracking-wide">{tr(displayRole)}</p>
               </div>
-              <ChevronDown size={14} className="text-slate-500 hidden sm:block" />
+              <ChevronDown size={13} className="text-slate-500 hidden xl:block" />
             </button>
 
             {isProfileOpen ? (
-              <div className="absolute right-0 top-[calc(100%+10px)] w-[min(88vw,250px)] rounded-xl border border-slate-200 dark:border-[#2a2a3e] bg-white dark:bg-[#12121a] shadow-xl dark:shadow-black/40 z-50 p-2">
+              <div className="absolute end-0 top-[calc(100%+10px)] w-[min(88vw,250px)] rounded-xl border border-slate-200 dark:border-[#2a2a3e] bg-white dark:bg-[#12121a] shadow-xl dark:shadow-black/40 z-50 p-2">
                 <div className="px-2 pt-2 pb-3 border-b border-slate-200 dark:border-[#2a2a3e]">
                   <p className="text-xs font-semibold text-slate-800 dark:text-slate-100">{displayName}</p>
                   <p className="text-[10px] text-slate-500 mt-1 uppercase tracking-wide">{tr(displayRole)} {t("common.account.label", "account")}</p>

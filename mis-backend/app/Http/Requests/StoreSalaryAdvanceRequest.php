@@ -22,6 +22,21 @@ class StoreSalaryAdvanceRequest extends FormRequest
             'user_id' => ['nullable', 'integer', 'min:1', Rule::exists('users', 'id')],
             'reason' => ['nullable', 'string', 'max:5000'],
             'status' => ['nullable', Rule::in(['pending', 'approved', 'partial_deducted', 'deducted', 'rejected'])],
+            'account_id' => ['nullable', 'integer', 'min:1', Rule::exists('accounts', 'id')],
+            'paid_at' => ['nullable', 'date'],
         ];
+    }
+
+    public function withValidator($validator): void
+    {
+        $validator->after(function ($validator): void {
+            $status = strtolower(trim((string) $this->input('status', 'pending')));
+            if (in_array($status, ['approved', 'partial_deducted', 'deducted'], true) && ! $this->filled('account_id')) {
+                $validator->errors()->add(
+                    'account_id',
+                    'Payment account is required when a salary advance is disbursed.'
+                );
+            }
+        });
     }
 }

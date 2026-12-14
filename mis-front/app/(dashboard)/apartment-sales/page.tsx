@@ -213,29 +213,21 @@ export default function ApartmentSalesPage() {
     setCustomerAssignedCountById(localAssignedCount);
     setSales(localSales);
 
-    try {
-      const [customersPull, apartmentsPull, salesPull] = await Promise.all([
-        customersPullToLocal(),
-        apartmentsPullToLocal(),
-        apartmentSalePullToLocal(),
-      ]);
-      const pulledAny =
-        (customersPull?.pulled ?? 0) > 0 ||
-        (apartmentsPull?.pulled ?? 0) > 0 ||
-        (salesPull?.pulled ?? 0) > 0;
-      if (pulledAny) {
-        const [freshCustomers, freshApartments, freshAssignedCount, freshSales] = await Promise.all([
-          loadAllCustomers(),
-          loadAllApartments(),
-          loadCustomerAssignedCount(),
-          loadAllSales(),
-        ]);
-        setCustomers(freshCustomers);
-        setApartments(freshApartments);
-        setCustomerAssignedCountById(freshAssignedCount);
-        setSales(freshSales);
-      }
-    } catch {}
+    await Promise.allSettled([
+      customersPullToLocal(),
+      apartmentsPullToLocal(),
+      apartmentSalePullToLocal(),
+    ]);
+    const [freshCustomers, freshApartments, freshAssignedCount, freshSales] = await Promise.all([
+      loadAllCustomers(),
+      loadAllApartments(),
+      loadCustomerAssignedCount(),
+      loadAllSales(),
+    ]);
+    setCustomers(freshCustomers);
+    setApartments(freshApartments);
+    setCustomerAssignedCountById(freshAssignedCount);
+    setSales(freshSales);
   }, [loadAllApartments, loadAllCustomers, loadAllSales, loadCustomerAssignedCount]);
 
   // Initial bootstrap for create form lookups.

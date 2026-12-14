@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSelector } from "react-redux";
 import RequirePermission from "@/components/auth/RequirePermission";
 import AssetTypeManagerModal from "@/components/inventories/AssetTypeManagerModal";
 import { Badge } from "@/components/ui/Badge";
@@ -12,6 +13,8 @@ import { PageHeader } from "@/components/ui/PageHeader";
 import type { CompanyAssetRow, MaterialRow, VendorRow, WarehouseRow } from "@/db/localDB";
 import { subscribeAppEvent } from "@/lib/appEvents";
 import { notifyError } from "@/lib/notify";
+import { hasAnyRole } from "@/lib/permissions";
+import type { RootState } from "@/store/store";
 import {
   ASSET_TYPE_MODULE,
   buildAssetTypeLabelMap,
@@ -63,6 +66,9 @@ type VendorFormState = {
   name: string;
   phone: string;
   email: string;
+  taxpayer_id: string;
+  has_valid_business_license: boolean;
+  business_license_expires_at: string;
   address: string;
   status: "active" | "inactive";
 };
@@ -137,7 +143,7 @@ function formatUsd(value?: number | null): string {
 }
 
 function createEmptyVendorForm(): VendorFormState {
-  return { name: "", phone: "", email: "", address: "", status: "active" };
+  return { name: "", phone: "", email: "", taxpayer_id: "", has_valid_business_license: false, business_license_expires_at: "", address: "", status: "active" };
 }
 
 function createEmptyWarehouseForm(): WarehouseFormState {
@@ -184,6 +190,9 @@ function normalizeVendorForm(row: VendorRow): VendorFormState {
     name: row.name || "",
     phone: row.phone || "",
     email: row.email || "",
+    taxpayer_id: row.taxpayer_id || "",
+    has_valid_business_license: Boolean(row.has_valid_business_license),
+    business_license_expires_at: row.business_license_expires_at || "",
     address: row.address || "",
     status: row.status === "inactive" ? "inactive" : "active",
   };
@@ -253,7 +262,10 @@ function assetBadge(status: string) {
 }
 
 export default function InventoriesPage() {
-  const { tr } = useLanguage();
+  const { tr, t } = useLanguage();
+  const taxLabel = (key: string, fallback: string) => t(`accounting.${key}`, fallback);
+  const user = useSelector((state: RootState) => state.auth.user);
+  const isAdmin = hasAnyRole(user?.roles ?? [], "Admin");
   const [tab, setTab] = useState<InventoryTab>("materials");
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
@@ -274,6 +286,21 @@ export default function InventoriesPage() {
   const [editingWarehouse, setEditingWarehouse] = useState<WarehouseRow | null>(null);
   const [editingMaterial, setEditingMaterial] = useState<MaterialRow | null>(null);
   const [editingAsset, setEditingAsset] = useState<CompanyAssetRow | null>(null);
+
+  const createPermissionByTab: Record<InventoryTab, string> = {
+    vendors: "vendors.create",
+    warehouses: "warehouses.create",
+    materials: "materials.create",
+    assets: "company_assets.create",
+  };
+  const updatePermissionByTab: Record<InventoryTab, string> = {
+    vendors: "vendors.update",
+    warehouses: "warehouses.update",
+    materials: "materials.update",
+    assets: "company_assets.update",
+  };
+  const canCreateCurrent = isAdmin || Boolean(user?.permissions?.includes(createPermissionByTab[tab]));
+  const canUpdateCurrent = isAdmin || Boolean(user?.permissions?.includes(updatePermissionByTab[tab]));
 
   const [vendorForm, setVendorForm] = useState<VendorFormState>(createEmptyVendorForm());
   const [warehouseForm, setWarehouseForm] = useState<WarehouseFormState>(createEmptyWarehouseForm());
@@ -513,6 +540,9 @@ export default function InventoriesPage() {
         name: vendorForm.name,
         phone: vendorForm.phone,
         email: vendorForm.email,
+        taxpayer_id: vendorForm.taxpayer_id,
+        has_valid_business_license: vendorForm.has_valid_business_license,
+        business_license_expires_at: vendorForm.business_license_expires_at || null,
         address: vendorForm.address,
         status: vendorForm.status,
       };
@@ -706,8 +736,8 @@ export default function InventoriesPage() {
           columns={vendorColumns}
           data={vendors}
           loading={loading}
-          onEdit={openVendorEdit}
-          onDelete={(row) => setPendingDelete({ tab: "vendors", row })}
+          onEdit={canUpdateCurrent ? openVendorEdit : undefined}
+          onDelete={canUpdateCurrent ? (row) => setPendingDelete({ tab: "vendors", row }) : undefined}
           searchKeys={["name", "phone", "email", "status"]}
           pageSize={TABLE_PAGE_SIZE}
           compact
@@ -721,8 +751,8 @@ export default function InventoriesPage() {
           columns={warehouseColumns}
           data={warehouses}
           loading={loading}
-          onEdit={openWarehouseEdit}
-          onDelete={(row) => setPendingDelete({ tab: "warehouses", row })}
+          onEdit={canUpdateCurrent ? openWarehouseEdit : undefined}
+          onDelete={canUpdateCurrent ? (row) => setPendingDelete({ tab: "warehouses", row }) : undefined}
           searchKeys={["name", "location", "status"]}
           pageSize={TABLE_PAGE_SIZE}
           compact
@@ -736,8 +766,8 @@ export default function InventoriesPage() {
           columns={assetColumns}
           data={assets}
           loading={loading}
-          onEdit={openAssetEdit}
-          onDelete={(row) => setPendingDelete({ tab: "assets", row })}
+          onEdit={canUpdateCurrent ? openAssetEdit : undefined}
+          onDelete={canUpdateCurrent ? (row) => setPendingDelete({ tab: "assets", row }) : undefined}
           searchKeys={["asset_code", "asset_name", "asset_type", "supplier_name", "current_warehouse_name", "current_employee_name", "current_project_name", "status"]}
           pageSize={TABLE_PAGE_SIZE}
           compact
@@ -750,8 +780,8 @@ export default function InventoriesPage() {
         columns={materialColumns}
         data={materials}
         loading={loading}
-        onEdit={openMaterialEdit}
-        onDelete={(row) => setPendingDelete({ tab: "materials", row })}
+        onEdit={canUpdateCurrent ? openMaterialEdit : undefined}
+        onDelete={canUpdateCurrent ? (row) => setPendingDelete({ tab: "materials", row }) : undefined}
         searchKeys={["name", "material_type", "unit", "supplier_name", "batch_no", "serial_no", "status"]}
         pageSize={TABLE_PAGE_SIZE}
         compact
@@ -760,6 +790,7 @@ export default function InventoriesPage() {
   }, [
     assetColumns,
     assets,
+    canUpdateCurrent,
     loading,
     materialColumns,
     materials,
@@ -775,7 +806,7 @@ export default function InventoriesPage() {
   ]);
 
   return (
-    <RequirePermission permission={["inventory_master.view", "inventory.request"]}>
+    <RequirePermission permission={["inventory_master.view", "inventory.request", "vendors.view", "vendors.create", "vendors.update", "warehouses.view", "warehouses.create", "warehouses.update", "materials.view", "materials.create", "materials.update", "company_assets.view", "company_assets.create", "company_assets.update"]}>
       <div className="mx-auto max-w-[1600px] p-6 lg:p-8">
         <PageHeader
             title={tr("Inventory & Assets")}
@@ -810,14 +841,16 @@ export default function InventoriesPage() {
             >
             {tr("Sync Inventories")}
             </button>
-            <button
-              type="button"
-              onClick={openCreate}
-              className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-700"
-            >
-              {tr("Create")} {tr(currentTabLabel)}
-            </button>
-            {tab === "assets" ? (
+            {canCreateCurrent ? (
+              <button
+                type="button"
+                onClick={openCreate}
+                className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-700"
+              >
+                {tr("Create")} {tr(currentTabLabel)}
+              </button>
+            ) : null}
+            {tab === "assets" && (canCreateCurrent || canUpdateCurrent) ? (
               <button
                 type="button"
                 onClick={() => setAssetTypeModalOpen(true)}
@@ -880,6 +913,12 @@ export default function InventoriesPage() {
             />
 
             <FormField
+              label={taxLabel("taxpayerId", "Taxpayer ID")}
+              value={vendorForm.taxpayer_id}
+              onChange={(value) => setVendorForm((prev) => ({ ...prev, taxpayer_id: String(value) }))}
+            />
+
+            <FormField
               label={tr("Status")}
               type="select"
               value={vendorForm.status}
@@ -891,6 +930,23 @@ export default function InventoriesPage() {
               required
             />
           </div>
+
+          <label className="flex items-start gap-3 rounded-xl border border-slate-200 p-3 text-sm dark:border-slate-700">
+            <input
+              type="checkbox"
+              checked={vendorForm.has_valid_business_license}
+              onChange={(event) => setVendorForm((prev) => ({ ...prev, has_valid_business_license: event.target.checked }))}
+              className="mt-1"
+            />
+            <span>{taxLabel("vendorLicense", "Supplier has a valid business license")}</span>
+          </label>
+          {vendorForm.has_valid_business_license && <FormField
+            label={taxLabel("vendorLicenseExpiry", "Business License Expiry Date (optional)")}
+            type="date"
+            value={vendorForm.business_license_expires_at}
+            onChange={(value) => setVendorForm((prev) => ({ ...prev, business_license_expires_at: String(value) }))}
+          />}
+          <p className="text-xs text-slate-500">{taxLabel("vendorLicenseHelp", "License status is used to select the configured supplier withholding rate; the payment date is checked against expiry.")}</p>
 
           <FormField
             label={tr("Address")}

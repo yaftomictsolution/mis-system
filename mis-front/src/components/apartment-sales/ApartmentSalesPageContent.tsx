@@ -41,6 +41,7 @@ import {
 import { apartmentSaleMunicipalityRemainingMapLocal } from "@/modules/apartment-sale-financials/apartment-sale-financials.repo";
 import { installmentsPaidTotalsBySaleUuidLocal, installmentsPullToLocal } from "@/modules/installments/installments.repo";
 import { notifyError } from "@/lib/notify";
+import { hasAnyRole } from "@/lib/permissions";
 import { subscribeAppEvent } from "@/lib/appEvents";
 import { apartmentsPullToLocal } from "@/modules/apartments/apartments.repo";
 import { customersPullToLocal } from "@/modules/customers/customers.repo";
@@ -139,10 +140,12 @@ export default function ApartmentSalesPageContent({ refreshKey = 0 }: ApartmentS
   const router = useRouter();
   const pathname = usePathname();
   const searchParams = useSearchParams();
-  const permissions = useSelector((s: RootState) => s.auth.user?.permissions ?? []);
-  const canManageSales = permissions.includes("sales.create");
-  const canApproveDeed = permissions.includes("sales.approve");
-  const canApproveSale = permissions.includes("sales.approve");
+  const user = useSelector((s: RootState) => s.auth.user);
+  const permissions = user?.permissions ?? [];
+  const isAdmin = hasAnyRole(user?.roles ?? [], "Admin");
+  const canManageSales = isAdmin || permissions.includes("sales.create");
+  const canApproveDeed = isAdmin || permissions.includes("sales.approve");
+  const canApproveSale = isAdmin || permissions.includes("sales.approve");
   const readOnly = !canManageSales;
   const readOnlyMessage = tr("Read-only access. You do not have permission to create/update/delete sales.");
 
@@ -262,26 +265,19 @@ export default function ApartmentSalesPageContent({ refreshKey = 0 }: ApartmentS
     try {
       await Promise.all([loadLocal(), loadLookups()]);
 
-      try {
-        const [salesPull, installmentsPull, customersPull, apartmentsPull] = await Promise.all([
-          apartmentSalePullToLocal(),
-          installmentsPullToLocal(),
-          customersPullToLocal(),
-          apartmentsPullToLocal(),
-        ]);
-
-        const pulledAny =
-          (salesPull?.pulled ?? 0) > 0 ||
-          (installmentsPull?.pulled ?? 0) > 0 ||
-          (customersPull?.pulled ?? 0) > 0 ||
-          (apartmentsPull?.pulled ?? 0) > 0;
-
-        if (pulledAny) {
-          await Promise.all([loadLocal(), loadLookups()]);
+      const results = await Promise.allSettled([
+        apartmentSalePullToLocal(),
+        installmentsPullToLocal(),
+        customersPullToLocal(),
+        apartmentsPullToLocal(),
+      ]);
+      for (const result of results) {
+        if (result.status === "rejected") {
+          console.warn("A sales lookup could not be refreshed; using cached records.", result.reason);
         }
-      } catch {
-        // Keep local data if online pull fails.
       }
+      // A successful pull may have updated the cache even when another pull failed.
+      await Promise.all([loadLocal(), loadLookups()]);
     } finally {
       setLoading(false);
     }
@@ -337,10 +333,14 @@ export default function ApartmentSalesPageContent({ refreshKey = 0 }: ApartmentS
     };
 
     window.addEventListener("sync:complete", onSyncComplete as EventListener);
+    const unsubscribeSalesChanged = subscribeAppEvent("apartment_sales:changed", () => {
+      void refreshLocalAndLookups();
+    });
     const unsubscribeInstallmentsChanged = subscribeAppEvent("installments:changed", onInstallmentsChanged);
 
     return () => {
       window.removeEventListener("sync:complete", onSyncComplete as EventListener);
+      unsubscribeSalesChanged();
       unsubscribeInstallmentsChanged();
     };
   }, [loadLocal, loadLookups]);

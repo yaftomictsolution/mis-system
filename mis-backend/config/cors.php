@@ -24,5 +24,6 @@ return [
         'http://127.0.0.1:3000',
     ])))),
     'allowed_headers' => ['*'],
+    'exposed_headers' => ['Content-Disposition', 'Content-Type'],
     'supports_credentials' => true, // Bearer token
 ];

@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useMemo, useState } from "react";
+import { useSelector } from "react-redux";
 import RequirePermission from "@/components/auth/RequirePermission";
 import { Badge } from "@/components/ui/Badge";
 import { ConfirmDialog } from "@/components/ui/ConfirmDialog";
@@ -10,6 +11,8 @@ import { Modal } from "@/components/ui/modal";
 import { PageHeader } from "@/components/ui/PageHeader";
 import type { EmployeeRow, ProjectRow, TownshipRow } from "@/db/localDB";
 import { notifyError } from "@/lib/notify";
+import { hasAnyRole } from "@/lib/permissions";
+import type { RootState } from "@/store/store";
 import { employeePullToLocal, employeesListLocal } from "@/modules/employees/employees.repo";
 import {
   projectCreate,
@@ -129,6 +132,10 @@ function buildAssignmentPayload(project: ProjectRow, assignedEmployeeIds: string
 
 export default function ProjectsPage() {
   const { tr } = useLanguage();
+  const user = useSelector((state: RootState) => state.auth.user);
+  const isAdmin = hasAnyRole(user?.roles ?? [], "Admin");
+  const canCreate = isAdmin || Boolean(user?.permissions?.includes("projects.create"));
+  const canUpdate = isAdmin || Boolean(user?.permissions?.includes("projects.update"));
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [rows, setRows] = useState<ProjectRow[]>([]);
@@ -477,13 +484,15 @@ export default function ProjectsPage() {
           <span className="text-sm text-slate-700 dark:text-slate-300">
             {item.township_count_value} {tr(item.township_count_value === 1 ? "township" : "townships")}
           </span>
-          <button
-            type="button"
-            onClick={() => openTownshipManager(item)}
-            className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200 dark:hover:bg-emerald-500/20"
-          >
-            {tr("Manage Townships")}
-          </button>
+          {canUpdate ? (
+            <button
+              type="button"
+              onClick={() => openTownshipManager(item)}
+              className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200 dark:hover:bg-emerald-500/20"
+            >
+              {tr("Manage Townships")}
+            </button>
+          ) : null}
         </div>
       ),
     },
@@ -498,13 +507,15 @@ export default function ProjectsPage() {
             <span className="text-sm text-slate-700 dark:text-slate-300">
               {count ? `${count} ${tr(count === 1 ? "employee assigned" : "employees assigned")}` : tr("No employees assigned")}
             </span>
-            <button
-              type="button"
-              onClick={() => openAssignmentModal(item)}
-              className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-200 dark:hover:bg-blue-500/20"
-            >
-              {tr("Assign Employee")}
-            </button>
+            {canUpdate ? (
+              <button
+                type="button"
+                onClick={() => openAssignmentModal(item)}
+                className="rounded-lg border border-blue-200 bg-blue-50 px-2.5 py-1 text-xs font-semibold text-blue-700 transition-colors hover:bg-blue-100 dark:border-blue-500/30 dark:bg-blue-500/10 dark:text-blue-200 dark:hover:bg-blue-500/20"
+              >
+                {tr("Assign Employee")}
+              </button>
+            ) : null}
           </div>
         );
       },
@@ -513,10 +524,10 @@ export default function ProjectsPage() {
     { key: "start_date", label: "Start", render: (item) => toDateLabel(item.start_date) },
     { key: "end_date", label: "End", render: (item) => toDateLabel(item.end_date) },
     { key: "updated_at", label: "Updated", render: (item) => toDateLabel(item.updated_at) },
-  ], [openAssignmentModal, openTownshipManager, tr]);
+  ], [canUpdate, openAssignmentModal, openTownshipManager, tr]);
 
   return (
-    <RequirePermission permission={["projects.view", "inventory.request"]}>
+    <RequirePermission permission={["projects.view", "projects.create", "projects.update", "inventory.request"]}>
       <div className="mx-auto max-w-[1600px] p-6 lg:p-8">
         <PageHeader title="Projects" subtitle="Offline-first project master data for inventory and asset workflows.">
           <div className="flex flex-wrap gap-2">
@@ -527,13 +538,15 @@ export default function ProjectsPage() {
             >
               {tr("Sync Projects")}
             </button>
-            <button
-              type="button"
-              onClick={openCreate}
-              className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-700"
-            >
-              {tr("Create Project")}
-            </button>
+            {canCreate ? (
+              <button
+                type="button"
+                onClick={openCreate}
+                className="rounded-lg bg-emerald-600 px-4 py-2 text-sm font-medium text-white transition-colors hover:bg-emerald-700"
+              >
+                {tr("Create Project")}
+              </button>
+            ) : null}
           </div>
         </PageHeader>
 
@@ -551,8 +564,8 @@ export default function ProjectsPage() {
             columns={columns}
             data={tableRows}
             loading={loading}
-            onEdit={openEdit}
-            onDelete={setPendingDelete}
+            onEdit={canUpdate ? openEdit : undefined}
+            onDelete={canUpdate ? setPendingDelete : undefined}
             searchKeys={["name", "location", "status", "project_manager_name", "assigned_employee_names"]}
             pageSize={TABLE_PAGE_SIZE}
             expandableRows
@@ -590,13 +603,15 @@ export default function ProjectsPage() {
                 <div>
                   <div className="mb-2 flex items-center justify-between gap-3">
                     <div className="text-xs uppercase tracking-wide text-slate-500">{tr("Townships")}</div>
-                    <button
-                      type="button"
-                      onClick={() => openTownshipManager(row)}
-                      className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200 dark:hover:bg-emerald-500/20"
-                    >
-                      {tr("Manage Townships")}
-                    </button>
+                    {canUpdate ? (
+                      <button
+                        type="button"
+                        onClick={() => openTownshipManager(row)}
+                        className="rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-700 transition-colors hover:bg-emerald-100 dark:border-emerald-500/30 dark:bg-emerald-500/10 dark:text-emerald-200 dark:hover:bg-emerald-500/20"
+                      >
+                        {tr("Manage Townships")}
+                      </button>
+                    ) : null}
                   </div>
                   {(townshipsByProjectId.get(Number(row.id ?? 0)) ?? []).length ? (
                     <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-3">
@@ -885,7 +900,7 @@ export default function ProjectsPage() {
                       <div className="text-xs text-slate-500 dark:text-slate-400">
                         {tr("Updated")} {toDateLabel(township.updated_at)}
                       </div>
-                      <div className="flex gap-2">
+                      {canUpdate ? <div className="flex gap-2">
                         <button
                           type="button"
                           onClick={() => openTownshipEdit(township)}
@@ -900,7 +915,7 @@ export default function ProjectsPage() {
                         >
                           {tr("Delete")}
                         </button>
-                      </div>
+                      </div> : null}
                     </div>
                   </div>
                 ))}

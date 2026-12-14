@@ -1,8 +1,8 @@
 'use client'
 
-import { useEffect, useMemo, useState } from 'react'
+import { useState } from 'react'
 import { motion } from 'framer-motion'
-import { ArrowUpRight, FileText } from 'lucide-react'
+import { ArrowUpRight, FileText, CheckCheck } from 'lucide-react'
 import Link from 'next/link'
 import type { DashboardApproval, DashboardApprovalQueue } from './useDashboardData'
 import { useLanguage } from '../../../app/context/LanguageContext'
@@ -15,32 +15,12 @@ type ApprovalsListProps = {
 }
 
 export function ApprovalsList({ approvals, approvalQueues = [], preferredQueueKey = null }: ApprovalsListProps) {
-  const { isDari } = useLanguage()
-  const availableQueues = useMemo(
-    () => approvalQueues.filter((queue) => queue.count > 0 || queue.items.length > 0 || queue.emptyText),
-    [approvalQueues],
-  )
-  const [activeQueueKey, setActiveQueueKey] = useState<DashboardApprovalQueue['key'] | null>(preferredQueueKey)
-
-  useEffect(() => {
-    if (!availableQueues.length) {
-      setActiveQueueKey(null)
-      return
-    }
-
-    if (preferredQueueKey && availableQueues.some((queue) => queue.key === preferredQueueKey)) {
-      setActiveQueueKey(preferredQueueKey)
-      return
-    }
-
-    if (activeQueueKey && availableQueues.some((queue) => queue.key === activeQueueKey)) {
-      return
-    }
-
-    setActiveQueueKey(availableQueues[0].key)
-  }, [activeQueueKey, availableQueues, preferredQueueKey])
-
-  const activeQueue = availableQueues.find((queue) => queue.key === activeQueueKey) ?? availableQueues[0]
+  const { isDari, t } = useLanguage()
+  const availableQueues = approvalQueues.filter((queue) => queue.count > 0 || queue.items.length > 0 || queue.emptyText)
+  const [activeQueueKey, setActiveQueueKey] = useState<DashboardApprovalQueue['key'] | null>(null)
+  const activeQueue = availableQueues.find((queue) => queue.key === activeQueueKey)
+    ?? availableQueues.find((queue) => queue.key === preferredQueueKey)
+    ?? availableQueues[0]
   const items = activeQueue ? activeQueue.items : approvals
   const totalCount = activeQueue ? activeQueue.count : approvals.length
   const emptyText = translateUiText(activeQueue?.emptyText || 'No pending approvals.', isDari)
@@ -50,12 +30,12 @@ export function ApprovalsList({ approvals, approvalQueues = [], preferredQueueKe
       initial={{ opacity: 0, y: 20 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.5, delay: 0.5 }}
-      className="bg-white dark:bg-[#12121a] rounded-xl shadow-sm dark:shadow-lg border border-slate-200 dark:border-[#2a2a3e] flex flex-col h-full"
+      className="dash-panel flex flex-col h-full"
     >
       <div className="p-6 border-b border-slate-200 dark:border-[#2a2a3e] space-y-4">
         <div className="flex justify-between items-center">
           <div className="flex items-center gap-2">
-            <h3 className="text-lg font-semibold text-slate-900 dark:text-white">{translateUiText('Workflow Queue', isDari)}</h3>
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-white">{translateUiText('Workflow Queue', isDari)}</h3>
             <span className="bg-orange-100 dark:bg-orange-500/10 text-orange-600 dark:text-orange-400 border border-orange-200 dark:border-orange-500/20 text-xs font-bold px-2 py-0.5 rounded-full">
               {totalCount}
             </span>
@@ -70,6 +50,7 @@ export function ApprovalsList({ approvals, approvalQueues = [], preferredQueueKe
                   <button
                     key={queue.key}
                     type="button"
+                    aria-pressed={isActive}
                     onClick={() => setActiveQueueKey(queue.key)}
                     className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold transition-colors ${
                       isActive
@@ -118,7 +99,7 @@ export function ApprovalsList({ approvals, approvalQueues = [], preferredQueueKe
           </motion.div>
         ))}
         {items.length === 0 && (
-          <div className="py-8 text-center text-slate-500 dark:text-slate-400">{emptyText}</div>
+          <div className="dash-empty"><CheckCheck /><strong>{t("dashboardDesign.allClear")}</strong><p>{emptyText}</p></div>
         )}
       </div>
     </motion.div>

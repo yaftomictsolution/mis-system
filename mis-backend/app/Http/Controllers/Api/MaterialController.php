@@ -20,8 +20,7 @@ class MaterialController extends Controller
 
     public function __construct(
         private readonly MaterialStockService $materialStocks
-    ) {
-    }
+    ) {}
 
     public function index(Request $request): JsonResponse
     {
@@ -35,7 +34,7 @@ class MaterialController extends Controller
 
         $offline = $request->boolean('offline');
         $since = $validated['since'] ?? null;
-        $includeDeleted = $offline || !is_null($since);
+        $includeDeleted = $offline || ! is_null($since);
 
         $query = Material::query()
             ->with(['supplier:id,uuid,name'])
@@ -125,14 +124,14 @@ class MaterialController extends Controller
 
         $created = false;
         if (! $material) {
-            $material = new Material();
+            $material = new Material;
             $material->uuid = $incomingUuid !== '' ? $incomingUuid : (string) Str::uuid();
             $created = true;
         } elseif ($material->trashed()) {
             $material->restore();
         }
 
-        DB::transaction(function () use ($material, $data, $openingQuantity, $openingWarehouseId): void {
+        DB::transaction(function () use ($material, $data, $openingQuantity, $openingWarehouseId, $created): void {
             $hasStructuredStock = $material->warehouseMaterialStocks()->exists();
 
             $material->fill([
@@ -153,12 +152,14 @@ class MaterialController extends Controller
             ]);
             $material->save();
 
-            $this->applyOpeningWarehouseStock(
-                $material,
-                $openingQuantity,
-                $openingWarehouseId,
-                isset($data['notes']) ? trim((string) $data['notes']) ?: null : null
-            );
+            if ($created || ! $hasStructuredStock) {
+                $this->applyOpeningWarehouseStock(
+                    $material,
+                    $openingQuantity,
+                    $openingWarehouseId,
+                    isset($data['notes']) ? trim((string) $data['notes']) ?: null : null
+                );
+            }
         });
 
         return response()->json([
@@ -323,6 +324,7 @@ class MaterialController extends Controller
         if ($legacyQuantity > 0) {
             $this->materialStocks->assignLegacyStock($material->id, $warehouseId);
             $this->createOpeningBalanceMovement($material, $warehouseId, $legacyQuantity, $notes);
+
             return;
         }
 
@@ -346,7 +348,7 @@ class MaterialController extends Controller
             'quantity' => round($quantity, 2),
             'movement_type' => 'IN',
             'reference_type' => 'opening_balance',
-            'reference_no' => 'MOB-' . str_pad((string) $material->id, 6, '0', STR_PAD_LEFT),
+            'reference_no' => 'MOB-'.str_pad((string) $material->id, 6, '0', STR_PAD_LEFT),
             'approved_by_user_id' => null,
             'issued_by_user_id' => null,
             'movement_date' => now(),

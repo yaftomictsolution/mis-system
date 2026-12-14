@@ -17,7 +17,7 @@ class StoreEmployeeRequest extends FormRequest
     public function rules(): array
     {
         $employee = $this->route('employee');
-        $routeUuid = trim((string) ($this->route('uuid') ?? ''));
+        $routeUuid = trim((string) ($this->route('uuid') ?? $this->input('uuid') ?? ''));
 
         $employeeId = null;
         if (is_object($employee) && isset($employee->id)) {
@@ -69,6 +69,7 @@ class StoreEmployeeRequest extends FormRequest
             'status' => ['nullable', 'string', 'max:255'],
         ];
     }
+
     public function messages(): array
     {
         return [

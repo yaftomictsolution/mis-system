@@ -2,6 +2,7 @@
 
 import type { ApartmentRow, ApartmentSaleRow, CustomerRow, InstallmentRow } from "@/db/localDB";
 import { toCurrency, toDateLabel } from "@/components/apartment-sales/apartment-sale.page-helpers";
+import LetterheadPrintShell from "@/components/print/LetterheadPrintShell";
 import SecureQrCode from "@/components/qr/SecureQrCode";
 import { useLanguage } from "../../../app/context/LanguageContext";
 
@@ -22,8 +23,6 @@ type PaymentRowView = {
   remaining: number;
   status: "paid" | "partial" | "pending" | "overdue";
 };
-
-const LETTERHEAD_SRC = "/Letterhead01.jpg";
 
 function buildPaymentRows(
   sale: ApartmentSaleRow,
@@ -218,52 +217,7 @@ export default function ApartmentSaleSummaryPrintView({
         : text.summaryNone;
 
   return (
-    <>
-      <style jsx global>{`
-        @page {
-          size: A4 portrait;
-          margin: 0;
-        }
-
-        html,
-        body {
-          margin: 0;
-          padding: 0;
-          -webkit-print-color-adjust: exact;
-          print-color-adjust: exact;
-          font-family: "Times New Roman", Calibri, serif;
-        }
-      `}</style>
-
-      <div className="min-h-screen bg-[#ece7df] p-6 print:bg-white print:p-0">
-        <div className="mx-auto mb-4 flex max-w-[900px] items-center justify-between gap-3 print:hidden">
-          <div>
-            <div className="text-lg font-bold text-slate-900">{text.title}</div>
-            <div className="text-sm text-slate-500">{`${text.subtitlePrefix} ${saleLabel}`}</div>
-          </div>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => window.print()}
-              className="rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
-            >
-              {t("print", "Print")}
-            </button>
-            <button
-              type="button"
-              onClick={() => window.close()}
-              className="rounded-lg border border-slate-300 px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
-            >
-              {t("close", "Close")}
-            </button>
-          </div>
-        </div>
-
-        <div
-          className="mx-auto min-h-[297mm] w-full max-w-[210mm] bg-white bg-cover bg-no-repeat text-black shadow-[0_15px_60px_rgba(15,23,42,0.16)] print:max-w-none print:shadow-none"
-          style={{ backgroundImage: `url('${LETTERHEAD_SRC}')`, backgroundPosition: "center top" }}
-        >
-          <div className="min-h-[297mm] px-[14mm] pb-[22mm] pt-[38mm]">
+    <LetterheadPrintShell title={text.title} subtitle={`${text.subtitlePrefix} ${saleLabel}`}>
             <div className="mt-10 flex items-start justify-between gap-6">
               <div className="w-[60%]">
                 <p className="text-[16px] font-bold">{text.customerName}: <span className="font-normal">{customerName}</span></p>
@@ -396,10 +350,7 @@ export default function ApartmentSaleSummaryPrintView({
                 <p className="mt-3">{t("authorizedSignature", "Authorized Signature")}</p>
               </div>
             </div>
-          </div>
-        </div>
-      </div>
-    </>
+    </LetterheadPrintShell>
   );
 }
 

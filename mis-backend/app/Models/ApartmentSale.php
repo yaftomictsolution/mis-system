@@ -7,15 +7,12 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\SoftDeletes;
-use App\Models\Customer;
-use App\Models\Apartment;
-use App\Models\User;
 
 class ApartmentSale extends Model
 {
     use SoftDeletes;
 
-    protected $table ='apartment_sales';
+    protected $table = 'apartment_sales';
 
     protected $fillable = [
         'uuid',
@@ -66,6 +63,9 @@ class ApartmentSale extends Model
         'discount' => 'decimal:2',
         'net_price' => 'decimal:2',
         'actual_net_revenue' => 'decimal:2',
+        'recognized_company_revenue' => 'decimal:2',
+        'revenue_recognized_at' => 'datetime',
+        'revenue_journal_id' => 'integer',
         'deed_issued_at' => 'datetime',
         'deed_issued_by' => 'integer',
         'key_handover_at' => 'datetime',
@@ -75,6 +75,9 @@ class ApartmentSale extends Model
         'key_returned_at' => 'datetime',
         'key_returned_by' => 'integer',
         'user_id' => 'integer',
+        'salesperson_id' => 'integer',
+        'commission_amount' => 'decimal:2',
+        'accounting_cancelled_at' => 'datetime',
         'previous_sale_id' => 'integer',
         'seller_customer_id' => 'integer',
         'ownership_sequence' => 'integer',

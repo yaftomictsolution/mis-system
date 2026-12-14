@@ -1,13 +1,10 @@
 import "./globals.css";
-import { Inter } from "next/font/google";
+import localFont from "next/font/local";
 import Providers from "./providers";
 import { LANGUAGE_STORAGE_KEY, SYSTEM_PREFS_KEY } from "@/i18n/resources";
 
-const inter = Inter({
-  subsets: ["latin"],
-  display: "swap",
-  variable: "--font-inter",
-});
+const manrope = localFont({ src: "./fonts/Manrope.ttf", display: "swap", variable: "--font-manrope", weight: "200 800" });
+const dariFont = localFont({ src: "./fonts/Vazirmatn.ttf", display: "swap", variable: "--font-dari", weight: "100 900" });
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   return (
@@ -19,7 +16,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           }}
         />
       </head>
-      <body className={inter.variable} suppressHydrationWarning>
+      <body className={`${manrope.variable} ${dariFont.variable}`} suppressHydrationWarning>
         <Providers>{children}</Providers>
       </body>
     </html>

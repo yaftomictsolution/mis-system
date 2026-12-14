@@ -9,6 +9,8 @@ export type ApartmentFormData = {
   apartment_code: string;
   usage_type: UsageType;
   block_number: string;
+  block_name: string;
+  phase: string;
   unit_number: string;
   floor_number: string;
   bedrooms: number;
@@ -35,6 +37,8 @@ export const createEmptyApartmentForm = (): ApartmentFormData => ({
   apartment_code: "",
   usage_type: "residential",
   block_number: "",
+  block_name: "",
+  phase: "",
   unit_number: "",
   floor_number: "",
   bedrooms: 0,

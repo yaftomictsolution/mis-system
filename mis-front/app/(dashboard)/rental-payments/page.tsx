@@ -106,6 +106,7 @@ export default function RentalPaymentsPage() {
   const canReviewPayments = isAdmin || permissions.includes("rental_payments.approve");
   const canProcessPayments =
     isAdmin ||
+    permissions.includes("rental_payments.process") ||
     permissions.includes("installments.pay") ||
     permissions.includes("accounts.view") ||
     hasAnyRole(roles, ["Accountant", "Finance", "FinanceManager", "Finance Manager"]);

@@ -2,10 +2,10 @@
 
 namespace App\Services;
 
-use App\Models\ApartmentSale;
 use App\Models\Apartment;
-use App\Models\ApartmentSaleFinancial;
 use App\Models\ApartmentRental;
+use App\Models\ApartmentSale;
+use App\Models\ApartmentSaleFinancial;
 use App\Support\ApartmentSaleCustomerAmounts;
 use Illuminate\Support\Facades\DB;
 
@@ -13,8 +13,7 @@ class ApartmentSaleFinancialService
 {
     public function __construct(
         private readonly DeedEligibilityAlertService $alerts
-    ) {
-    }
+    ) {}
 
     public function recalculateForSale(ApartmentSale $sale, array $overrides = []): ApartmentSaleFinancial
     {
@@ -23,8 +22,8 @@ class ApartmentSaleFinancialService
             ->where('apartment_sale_id', $sale->id)
             ->first();
 
-        if (!$financial) {
-            $financial = new ApartmentSaleFinancial();
+        if (! $financial) {
+            $financial = new ApartmentSaleFinancial;
             $financial->uuid = (string) $sale->uuid;
             $financial->apartment_sale_id = (int) $sale->id;
         }
@@ -37,9 +36,15 @@ class ApartmentSaleFinancialService
             ? $this->toMoney($overrides['discount_or_contractor_deduction'])
             : $this->toMoney($financial->discount_or_contractor_deduction ?? 0);
 
-        $deliveredToMunicipalityRaw = array_key_exists('delivered_to_municipality', $overrides)
-            ? $this->toMoney($overrides['delivered_to_municipality'])
-            : $this->toMoney($financial->delivered_to_municipality ?? 0);
+        if ($sale->revenue_journal_id && $discountOrDeduction !== $this->toMoney($financial->discount_or_contractor_deduction ?? 0)) {
+            app(AccountingService::class)->fail('Company sale value cannot be changed after revenue recognition. Ask an accountant to review an adjustment.');
+        }
+        $deliveredToMunicipalityRaw = $this->toMoney($financial->municipality_opening_paid ?? 0)
+            + $this->toMoney($sale->municipalityReceipts()->sum('amount'));
+        if (array_key_exists('delivered_to_municipality', $overrides)
+            && $this->toMoney($overrides['delivered_to_municipality']) !== $this->toMoney($deliveredToMunicipalityRaw)) {
+            app(AccountingService::class)->fail('Record the customer municipality receipt instead of manually changing the paid total.');
+        }
         $deliveredToMunicipality = min($deliveredToMunicipalityRaw, $municipalityShare15);
 
         $deliveredToCompanyRaw = array_key_exists('delivered_to_company', $overrides)
@@ -57,7 +62,7 @@ class ApartmentSaleFinancialService
         $paidTotal = ApartmentSaleCustomerAmounts::paidTotal($installments);
         $hasInstallmentRows = $sale->installments()->exists();
         $status = strtolower(trim((string) $sale->status));
-        $effectivePaid = (!$hasInstallmentRows && $sale->payment_type === 'full' && $status === 'completed')
+        $effectivePaid = (! $hasInstallmentRows && $sale->payment_type === 'full' && $status === 'completed')
             ? $companyShare85
             : $paidTotal;
         $customerDebt = $this->toMoney(max(0, $companyShare85 - $effectivePaid - $discountOrDeduction));
@@ -94,9 +99,10 @@ class ApartmentSaleFinancialService
     private function toMoney($value): float
     {
         $n = (float) $value;
-        if (!is_finite($n) || $n < 0) {
+        if (! is_finite($n) || $n < 0) {
             return 0.0;
         }
+
         return round($n, 2);
     }
 
@@ -110,6 +116,7 @@ class ApartmentSaleFinancialService
     ): string {
         if (array_key_exists('accounts_status', $overrides)) {
             $status = trim((string) $overrides['accounts_status']);
+
             return $status !== '' ? mb_substr($status, 0, 100) : 'open';
         }
 
@@ -141,7 +148,7 @@ class ApartmentSaleFinancialService
         }
 
         $apartment = Apartment::query()->find($apartmentId);
-        if (!$apartment) {
+        if (! $apartment) {
             return;
         }
 
@@ -194,7 +201,7 @@ class ApartmentSaleFinancialService
         $hasUnpaidInstallment = ApartmentSaleCustomerAmounts::hasUnpaidInstallments($sale, $installments);
         $eligible =
             $status === 'completed' &&
-            !$hasUnpaidInstallment &&
+            ! $hasUnpaidInstallment &&
             (float) $financial->customer_debt <= 0.0001 &&
             (float) $financial->remaining_municipality <= 0.0001;
 
@@ -214,7 +221,7 @@ class ApartmentSaleFinancialService
                         ])
                         ->find($saleId);
 
-                    if (!$freshSale || !$freshSale->financial) {
+                    if (! $freshSale || ! $freshSale->financial) {
                         return;
                     }
 
@@ -233,10 +240,11 @@ class ApartmentSaleFinancialService
     ): void {
         $refundAmount = $this->toMoney($sale->termination?->refund_amount ?? 0);
         $hasInstallmentRows = $sale->installments()->exists();
-        $receivedFromCustomer = (!$hasInstallmentRows && $sale->payment_type === 'full' && $status === 'completed')
+        $receivedFromCustomer = (! $hasInstallmentRows && $sale->payment_type === 'full' && $status === 'completed')
             ? ApartmentSaleCustomerAmounts::companyShare($sale)
             : $paidTotal;
-        $deliveredToMunicipality = $this->toMoney($financial->delivered_to_municipality ?? 0);
+        // Customer-direct receipts never reduce company income or cash.
+        $deliveredToMunicipality = $this->toMoney($sale->municipalityReceipts()->whereNotNull('account_transaction_id')->sum('amount'));
 
         $actualNetRevenue = round(
             $receivedFromCustomer

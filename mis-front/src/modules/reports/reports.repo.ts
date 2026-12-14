@@ -11,6 +11,10 @@ import { customersPullToLocal } from "@/modules/customers/customers.repo";
 import { documentsList } from "@/modules/documents/documents.repo";
 import { employeePullToLocal } from "@/modules/employees/employees.repo";
 import {
+  expensesPullToLocal,
+  receivablePayablesPullToLocal,
+} from "@/modules/finance-ops/finance-ops.repo";
+import {
   assetRequestsPullToLocal,
   materialRequestsPullToLocal,
 } from "@/modules/inventory-workflow/inventory-workflow.repo";
@@ -282,7 +286,9 @@ export async function refreshReportBundleSources(key: ReportKey): Promise<Report
     case "accounts":
       tasks.push(
         { label: "accounts", run: () => accountsPullToLocal() },
-        { label: "account-transactions", run: () => accountTransactionsPullToLocal() }
+        { label: "account-transactions", run: () => accountTransactionsPullToLocal() },
+        { label: "expenses", run: () => expensesPullToLocal() },
+        { label: "receivable-payables", run: () => receivablePayablesPullToLocal() }
       );
       break;
     case "projects":

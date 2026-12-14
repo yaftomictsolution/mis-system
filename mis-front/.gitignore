@@ -43,3 +43,6 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+# Private deployment artifacts and backups must never enter Git.
+/tmp/live-deploy-*/

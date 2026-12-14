@@ -17,7 +17,7 @@ const ACCOUNTS_CURSOR_KEY = "accounts_sync_cursor";
 const ACCOUNT_TRANSACTIONS_CURSOR_KEY = "account_transactions_sync_cursor";
 const ACCOUNTS_CLEANUP_KEY = "accounts_last_cleanup_ms";
 const ACCOUNT_TRANSACTIONS_CLEANUP_KEY = "account_transactions_last_cleanup_ms";
-const isValidationError = (status?: number) => status === 409 || status === 422;
+const isValidationError = (status?: number) => status !== undefined && status >= 400 && status < 500 && status !== 408 && status !== 429;
 
 type Obj = Record<string, unknown>;
 
@@ -476,12 +476,10 @@ export async function accountTransactionsRetentionCleanupIfDue(): Promise<number
 export async function accountsPullToLocal(): Promise<{ pulled: number }> {
   if (!isOnline()) return { pulled: 0 };
 
-  const cachedSince = lsGet(ACCOUNTS_CURSOR_KEY);
-  const localCount = await db.accounts.count();
-  const since = localCount > 0 ? cachedSince : null;
-  if (localCount === 0 && cachedSince) {
-    lsRemove(ACCOUNTS_CURSOR_KEY);
-  }
+  // Accounts are a small finance-critical dataset. Always reconcile the full list so a
+  // second-precision database timestamp cannot leave a browser showing an old balance.
+  const pending = await db.sync_queue.where("entity").equals("accounts").toArray();
+  const lockedUuids = new Set(pending.map((row) => row.uuid));
 
   let page = 1;
   let pulled = 0;
@@ -489,7 +487,6 @@ export async function accountsPullToLocal(): Promise<{ pulled: number }> {
 
   while (true) {
     const params: Record<string, string | number> = { offline: 1, page, per_page: PULL_PAGE_SIZE };
-    if (since && page === 1) params.since = since;
 
     const response = await api.get("/api/accounts", { params });
     const parsed = parsePayload(response.data);
@@ -497,7 +494,7 @@ export async function accountsPullToLocal(): Promise<{ pulled: number }> {
     const deletedUuids = parsed.list
       .filter((item) => isDeletedRecord(item))
       .map((item) => String(obj(item).uuid ?? ""))
-      .filter(Boolean);
+      .filter((uuid) => uuid && !lockedUuids.has(uuid));
 
     if (deletedUuids.length) {
       await db.accounts.bulkDelete([...new Set(deletedUuids)]);
@@ -507,7 +504,7 @@ export async function accountsPullToLocal(): Promise<{ pulled: number }> {
     const rows = parsed.list
       .filter((item) => !isDeletedRecord(item))
       .map(sanitizeAccount)
-      .filter((row) => row.uuid && row.name);
+      .filter((row) => row.uuid && row.name && !lockedUuids.has(row.uuid));
 
     if (rows.length) {
       await db.accounts.bulkPut(rows);

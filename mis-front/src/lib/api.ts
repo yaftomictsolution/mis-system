@@ -3,6 +3,16 @@ import { clearOfflineAccounts } from "@/store/auth/offlineAccounts";
 
 export const OFFLINE_SESSION_TOKEN = "offline-token";
 
+let systemResetInProgress = false;
+
+export function setSystemResetInProgress(inProgress: boolean): void {
+  systemResetInProgress = inProgress;
+}
+
+export function isSystemResetInProgress(): boolean {
+  return systemResetInProgress;
+}
+
 export function getStoredAuthToken(): string | null {
   if (typeof window === "undefined") return null;
 
@@ -46,6 +56,7 @@ function redirectToLogin(): void {
 
 function shouldHandleUnauthorized(error: AxiosError): boolean {
   if (error.response?.status !== 401) return false;
+  if (systemResetInProgress) return false;
 
   const url = String(error.config?.url ?? "");
   if (url.includes("/api/auth/login")) return false;

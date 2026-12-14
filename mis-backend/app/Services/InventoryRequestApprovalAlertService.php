@@ -18,7 +18,7 @@ class InventoryRequestApprovalAlertService
             'material_requests.approve',
             [
                 'category' => 'material_request_approval_required',
-                'title' => 'Material Request Approval Required: ' . $this->requestNo($request->request_no, $request->uuid),
+                'title' => 'Material Request Approval Required: '.$this->requestNo($request->request_no, $request->uuid),
                 'message' => 'A material request was submitted and is waiting for admin approval.',
                 'request_type' => 'material_request',
                 'request_uuid' => (string) $request->uuid,
@@ -43,7 +43,7 @@ class InventoryRequestApprovalAlertService
 
         $this->notifyStorekeepers([
             'category' => 'material_request_issue_required',
-            'title' => 'Material Request Approved - Issue Required: ' . $this->requestNo($request->request_no, $request->uuid),
+            'title' => 'Material Request Approved - Issue Required: '.$this->requestNo($request->request_no, $request->uuid),
             'message' => 'A material request has been approved and is ready for warehouse issue.',
             'request_type' => 'material_request',
             'request_uuid' => (string) $request->uuid,
@@ -64,16 +64,16 @@ class InventoryRequestApprovalAlertService
         ]);
     }
 
-    public function notifyForPurchaseRequest(PurchaseRequest $request): void
+    public function notifyForPurchaseRequest(PurchaseRequest $request, bool $checked = false): void
     {
         $request->loadMissing(['project:id,name', 'warehouse:id,name', 'vendor:id,name', 'requestedByEmployee:id,first_name,last_name,email']);
 
         $this->notifyApprovers(
-            'purchase_requests.approve',
+            $request->procurement_review_required && ! $checked ? 'purchase_requests.review' : 'purchase_requests.approve',
             [
                 'category' => 'purchase_request_approval_required',
-                'title' => 'Purchase Request Approval Required: ' . $this->requestNo($request->request_no, $request->uuid),
-                'message' => 'A purchase request was submitted and is waiting for admin approval.',
+                'title' => 'Purchase Request Approval Required: '.$this->requestNo($request->request_no, $request->uuid),
+                'message' => $request->procurement_review_required && ! $checked ? 'Check the requested items, supplier and estimates before submitting this request for approval.' : 'A purchase request was checked and is waiting for admin approval.',
                 'request_type' => 'purchase_request',
                 'request_uuid' => (string) $request->uuid,
                 'request_no' => $this->requestNo($request->request_no, $request->uuid),
@@ -100,8 +100,8 @@ class InventoryRequestApprovalAlertService
 
         $this->notifyFinanceUsers([
             'category' => 'purchase_request_payment_required',
-            'title' => 'Purchase Request Approved - Payment Required: ' . $this->requestNo($request->request_no, $request->uuid),
-            'message' => 'A purchase request has been approved and is ready for finance payment.',
+            'title' => 'Purchase Request Approved - Payment Required: '.$this->requestNo($request->request_no, $request->uuid),
+            'message' => $request->procurement_review_required ? 'Create a purchase order, receive the goods and approve a matched supplier invoice before payment.' : 'A purchase request has been approved and is ready for finance payment.',
             'request_type' => 'purchase_request',
             'request_uuid' => (string) $request->uuid,
             'request_no' => $this->requestNo($request->request_no, $request->uuid),
@@ -118,7 +118,7 @@ class InventoryRequestApprovalAlertService
             'approved_by_user_name' => $request->approvedByUser?->name,
             'approved_at' => optional($request->approved_at)->toISOString(),
             'status' => (string) ($request->status ?? 'approved'),
-            'action_url' => $this->frontendUrl('/purchase-requests?queue=finance-payment'),
+            'action_url' => $this->frontendUrl($request->procurement_review_required ? '/purchase-requests?queue=waiting-approval' : '/purchase-requests?queue=finance-payment'),
             'requested_at' => optional($request->requested_at)->toISOString(),
             'created_at' => now()->toISOString(),
         ]);
@@ -137,7 +137,7 @@ class InventoryRequestApprovalAlertService
 
         $this->notifyPurchaseReceivers([
             'category' => 'purchase_request_receive_required',
-            'title' => 'Purchase Request Paid - Receive Stock: ' . $this->requestNo($request->request_no, $request->uuid),
+            'title' => 'Purchase Request Paid - Receive Stock: '.$this->requestNo($request->request_no, $request->uuid),
             'message' => 'A purchase request payment has been posted and is ready for warehouse receiving.',
             'request_type' => 'purchase_request',
             'request_uuid' => (string) $request->uuid,
@@ -172,7 +172,7 @@ class InventoryRequestApprovalAlertService
             'asset_requests.approve',
             [
                 'category' => 'asset_request_approval_required',
-                'title' => 'Asset Request Approval Required: ' . $this->requestNo($request->request_no, $request->uuid),
+                'title' => 'Asset Request Approval Required: '.$this->requestNo($request->request_no, $request->uuid),
                 'message' => 'An asset request was submitted and is waiting for admin approval.',
                 'request_type' => 'asset_request',
                 'request_uuid' => (string) $request->uuid,
@@ -200,7 +200,7 @@ class InventoryRequestApprovalAlertService
 
         $this->notifyStorekeepers([
             'category' => 'asset_request_allocation_required',
-            'title' => 'Asset Request Approved - Allocation Required: ' . $this->requestNo($request->request_no, $request->uuid),
+            'title' => 'Asset Request Approved - Allocation Required: '.$this->requestNo($request->request_no, $request->uuid),
             'message' => 'An asset request has been approved and is ready for allocation.',
             'request_type' => 'asset_request',
             'request_uuid' => (string) $request->uuid,
@@ -228,7 +228,7 @@ class InventoryRequestApprovalAlertService
     {
         $approvers = $this->activeUsers()
             ->get()
-            ->filter(fn (User $user): bool => $user->hasRole('Admin') || $user->can('inventory.approve') || $user->can($specificPermission))
+            ->filter(fn (User $user): bool => $user->hasRole('Admin') || ($specificPermission !== 'purchase_requests.review' && $user->can('inventory.approve')) || $user->can($specificPermission))
             ->values();
 
         if ($approvers->isEmpty()) {
@@ -339,6 +339,7 @@ class InventoryRequestApprovalAlertService
     private function requestNo(?string $requestNo, ?string $uuid): string
     {
         $value = trim((string) $requestNo);
+
         return $value !== '' ? $value : strtoupper(substr((string) $uuid, 0, 8));
     }
 
@@ -358,7 +359,7 @@ class InventoryRequestApprovalAlertService
 
     private function frontendUrl(string $path): string
     {
-        return rtrim((string) config('app.frontend_url', config('app.url')), '/') . $path;
+        return rtrim((string) config('app.frontend_url', config('app.url')), '/').$path;
     }
 
     private function activeUsers()
